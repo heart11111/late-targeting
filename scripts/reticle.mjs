@@ -3,6 +3,7 @@
 // 200 ms lock-on tween, so an idle cursor costs nothing per frame. Local only: nothing is broadcast.
 
 import { normalizeStyle } from "./style.mjs";
+import { markersOn } from "./marker.mjs";
 
 export const COLORS = Object.freeze({
   normal: 0x5fd4ff, dis: 0xffb347, fail: 0xff5a5a, deny: 0x8a8494, chosen: 0x9dffb0,
@@ -101,8 +102,8 @@ export class Reticle {
       else if (!token && point) this.#link(g, from, point, (RS.size + 4) * px, lineColor, 0.8, { ...LS, width: LS.width * 0.92 }, px);
     }
 
-    // Chosen targets keep a small green corner bracket (Foundry's own target arrows stay too).
-    for (const tk of chosen) if (tk?.bounds) this.#brackets(g, tk.bounds, 4 * px, COLORS.chosen, 0.85, 2 * px);
+    // Chosen targets keep a small green corner bracket, unless the target marker already shows them.
+    if (!markersOn()) for (const tk of chosen) if (tk?.bounds) this.#brackets(g, tk.bounds, 4 * px, COLORS.chosen, 0.85, 2 * px);
 
     let at = point;
     if (token?.bounds) {

@@ -31,6 +31,17 @@
       "ShowAimLine": {
         "Name": "Show aim line",
         "Hint": "While choosing targets, draw a straight aim line from the caster to the cursor, and faint lines to targets already chosen. The line glows in the range colour (cyan, amber, red). Only you see it."
+      },
+      "TargetMarker": {
+        "Name": "Target marker",
+        "Hint": "How the tokens you target are marked: a ring with four arrows that locks on when you target and keeps turning (Animated), the same mark without motion (Still), or Foundry's own corner arrows (Off). Works for every way of targeting, not only this module's card. Only you see it; other players still see their own marks.",
+        "Animated": "Animated",
+        "Still": "Still",
+        "Off": "Off (Foundry arrows)"
+      },
+      "TargetMarkerColor": {
+        "Name": "Target marker colour",
+        "Hint": "Colour of the target marker, as a hex code such as #ff3b3b."
       }
     },
     "Card": {

@@ -1,11 +1,13 @@
 // Late Targeting: use first, pick targets after.
 // 1. Asks for targets on the uses a person starts (see initiation.mjs); code-started uses go to midi untouched.
 // 2. Replaces midi's confirmation window with a card + range floor + cursor reticle.
+// 3. Marks every token this user targets with an animated lock-on (marker.mjs), any time, not only here.
 //    midi still decides everything (valid targets, max count, range, what Roll does).
 // Everything drawn here is local to each screen: no sockets, no broadcast animations, no document writes.
 import { MODULE_ID, setting, t } from "./util.mjs";
 import { LateTargetingSession } from "./session.mjs";
 import { choosesTargets, claim, personEvent, shouldAsk } from "./initiation.mjs";
+import { onMarkerSettingChange, registerMarkerHooks, syncMarkers } from "./marker.mjs";
 
 const sessions = new WeakMap();
 let active = null;
@@ -13,6 +15,7 @@ let active = null;
 globalThis.LateTargeting = { get session() { return active; }, shouldAsk, choosesTargets };
 
 Hooks.once("init", () => registerSettings());
+registerMarkerHooks();
 
 /** Exported so a test harness can load the module into an already-running client. */
 export function registerSettings() {
@@ -50,6 +53,21 @@ export function registerSettings() {
     name: "LATETARGETING.Settings.ShowAimLine.Name", hint: "LATETARGETING.Settings.ShowAimLine.Hint",
     scope: "client", config: true, type: Boolean, default: true,
   });
+  game.settings.register(MODULE_ID, "targetMarker", {
+    name: "LATETARGETING.Settings.TargetMarker.Name", hint: "LATETARGETING.Settings.TargetMarker.Hint",
+    scope: "client", config: true, type: String, default: "animated",
+    choices: {
+      animated: "LATETARGETING.Settings.TargetMarker.Animated",
+      still: "LATETARGETING.Settings.TargetMarker.Still",
+      off: "LATETARGETING.Settings.TargetMarker.Off",
+    },
+    onChange: () => onMarkerSettingChange(),
+  });
+  game.settings.register(MODULE_ID, "targetMarkerColor", {
+    name: "LATETARGETING.Settings.TargetMarkerColor.Name", hint: "LATETARGETING.Settings.TargetMarkerColor.Hint",
+    scope: "client", config: true, type: String, default: "#ff3b3b",
+    onChange: () => onMarkerSettingChange(),
+  });
 }
 
 // Up to 0.2.5 this module wrote midi's (client-scope) Target Confirmation setting to "always" on every
@@ -70,6 +88,7 @@ export async function releaseForcedMidiSetting() {
 }
 
 Hooks.once("ready", () => {
+  syncMarkers();
   if (!game.modules.get("midi-qol")?.active) {
     if (game.user.isGM) ui.notifications.warn(t("Notify.NoMidi"));
     return;

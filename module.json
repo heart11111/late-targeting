@@ -1,8 +1,8 @@
 {
   "id": "late-targeting",
   "title": "Late Targeting",
-  "description": "Foundry v13·v14 겸용. 능력을 먼저 쓰고 대상을 나중에 고른다. 플레이어가 직접 쓴 능력에만 midi-qol 대상 확인(옛 Late Targeting)을 걸고, 확인 창을 카드·바닥 사거리·커서에 붙는 조준선으로 바꾼다. 연출은 내 화면에서만 그려져 네트워크를 쓰지 않는다.",
-  "version": "0.3.7",
+  "description": "Foundry v13·v14 겸용. 능력을 먼저 쓰고 대상을 나중에 고른다. 플레이어가 직접 쓴 능력에만 midi-qol 대상 확인(옛 Late Targeting)을 걸고, 확인 창을 카드·바닥 사거리·커서에 붙는 조준선으로 바꾼다. 내가 지정한 대상에는 Foundry 모서리 화살표 대신 잘 보이는 움직이는 표시를 그린다. 연출은 내 화면에서만 그려져 네트워크를 쓰지 않는다.",
+  "version": "0.3.8",
   "authors": [
     {
       "name": "heart11111"
@@ -10,7 +10,7 @@
   ],
   "url": "https://github.com/heart11111/late-targeting",
   "manifest": "https://github.com/heart11111/late-targeting/releases/latest/download/module.json",
-  "download": "https://github.com/heart11111/late-targeting/releases/download/v0.3.7/late-targeting.zip",
+  "download": "https://github.com/heart11111/late-targeting/releases/download/v0.3.8/late-targeting.zip",
   "compatibility": {
     "minimum": "13.346",
     "verified": "14.371",
