@@ -1,0 +1,56 @@
+// Which uses Late Targeting asks the player to confirm targets for.
+//
+// The rule is about who started the use, not about which module did what:
+// - A person's use reaches the activity carrying the input event that started it: the character
+//   sheet, action bars and hotbar macros pass `{ event }`.
+// - Uses that code starts on the side (extra attacks, reactions, follow-ups, automation macros)
+//   either name their targets, set their own targetConfirmation, carry no event, or
+//   carry the event of the use they hang off, which that use has already claimed.
+// Only the first kind gets a per-use `workflowOptions.targetConfirmation = "always"`. Every other use
+// goes to midi exactly as if this module were not installed. midi's own Target Confirmation setting
+// is never touched, so whatever a table set there keeps working on top.
+
+const claimed = new WeakSet();
+
+const has = v => (v instanceof Set || v instanceof Map) ? v.size > 0 : Array.isArray(v) ? v.length > 0 : !!v?.size;
+
+/** midi's own test for "this activity has targets to choose" (requiresTargetConfirmation's early outs). */
+export function choosesTargets(activity) {
+  if (!activity) return false;
+  if (["enchant", "summon"].includes(activity.type)) return false;
+  const affects = activity.target?.affects?.type;
+  if (affects === "self") return false;
+  if (["", undefined, null].includes(affects) && ["", undefined, null, "self"].includes(activity.range?.units) && !activity.attack) return false;
+  const confirm = activity.forcedTargetConfirmation ?? activity.midiProperties?.confirmTargets;
+  if (confirm === "never") return false;
+  if (activity.item?.type === "tool" && !affects) return false;
+  return true;
+}
+
+/** A real input event from this browser that no other use has started from yet. */
+export function personEvent(ev) {
+  return !!ev && typeof ev === "object" && ev.isTrusted === true && !claimed.has(ev);
+}
+
+/**
+ * Should this use stop for the player to pick targets?
+ * @param {object} p
+ * @param {object} p.activity  the activity being used
+ * @param {object} p.usage     dnd5e usage config as midi passes it to its preTargeting hook
+ * @param {string} p.mode      world setting: "always" | "noneTargeted" | "off"
+ * @param {number} p.targetCount how many tokens the user has targeted right now
+ */
+export function shouldAsk({ activity, usage, mode, targetCount = 0 }) {
+  if (!mode || mode === "off") return false;
+  const mo = usage?.midiOptions ?? {}, wo = mo.workflowOptions ?? {};
+  if (wo.targetConfirmation) return false;                     // the caller decided for itself
+  if (has(mo.targetUuids) || has(mo.targetsToUse)) return false; // the caller named the targets
+  if (wo.forceCompletion || wo.attackPerTarget) return false;
+  if (!personEvent(usage?.event)) return false;
+  if (!choosesTargets(activity)) return false;
+  if (mode === "noneTargeted" && targetCount > 0) return false;
+  return true;
+}
+
+/** Mark the event as used up, so code that re-sends it with a follow-up use is not taken for the player. */
+export function claim(ev) { if (ev && typeof ev === "object") claimed.add(ev); }

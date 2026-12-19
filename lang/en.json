@@ -1,0 +1,62 @@
+{
+  "LATETARGETING": {
+    "Settings": {
+      "ForceMode": {
+        "Name": "Force late targeting",
+        "Hint": "Asks for targets after use (midi-qol Target Confirmation, formerly Late Targeting) on the uses a player starts. Uses started by other modules' code are left to midi as usual.",
+        "Always": "Always: confirm on every use, even with targets",
+        "NoneTargeted": "Only when nothing is targeted",
+        "Off": "Don't force (keep midi's settings)"
+      },
+      "Takeover": {
+        "Name": "Use the targeting card",
+        "Hint": "Replace midi's Target Confirmation window with a card, a range floor and a cursor distance readout. Off shows midi's window."
+      },
+      "AutoConfirm": {
+        "Name": "Single target: confirm on click",
+        "Hint": "Abilities with one target roll as soon as you click a token. Multi-target abilities confirm with Enter or the Confirm button."
+      },
+      "AttackSingle": {
+        "Name": "Attacks pick one target",
+        "Hint": "Attack activities with no target count (most weapon attacks) take one target and confirm on click. Off follows midi (no limit)."
+      },
+      "ShowFloor": {
+        "Name": "Show range on the floor",
+        "Hint": "While choosing, draw normal (cyan) and long (amber) range around the caster. Only on this screen."
+      },
+      "ShowDistance": {
+        "Name": "Show distance at the cursor",
+        "Hint": "Show the distance to the cursor or the hovered token next to the cursor."
+      },
+      "ShowAimLine": {
+        "Name": "Show aim line",
+        "Hint": "While choosing targets, draw a curved aim line from the caster to the cursor or hovered token, and faint arcs to targets already chosen. The aim line takes the range colour (cyan, amber, red). Only you see it."
+      }
+    },
+    "Card": {
+      "Aria": "Choose targets",
+      "Kicker": "Choose targets",
+      "Confirm": "Confirm",
+      "Cancel": "Cancel",
+      "Remove": "Click to remove this target",
+      "Range": "Range {range} {units}",
+      "RangeLong": "Range {range} {units} · Long {long} {units}",
+      "Touch": "Touch {range} {units}",
+      "Area": "Area: review the targets",
+      "NoRange": "No range limit",
+      "CountAny": "{n}",
+      "HintSingle": "Click a token to target it",
+      "HintMulti": "Click tokens to add targets · click again to remove · Enter to confirm"
+    },
+    "Reticle": {
+      "Invalid": "Not a valid target",
+      "Long": "Long range (disadvantage)",
+      "OutOfRange": "Out of range"
+    },
+    "Notify": {
+      "Invalid": "This ability can't target that token.",
+      "Max": "You can choose at most {max} targets.",
+      "NoMidi": "Late Targeting needs midi-qol to be active."
+    }
+  }
+}

@@ -1,0 +1,62 @@
+{
+  "LATETARGETING": {
+    "Settings": {
+      "ForceMode": {
+        "Name": "레이트 타게팅 강제",
+        "Hint": "플레이어가 직접 쓴 능력은 사용 후 대상을 고르게 합니다(midi-qol 대상 확인, 옛 Late Targeting). 다른 모듈이 코드로 부르는 사용은 midi에 그대로 맡깁니다.",
+        "Always": "항상: 대상이 있어도 매번 카드로 확인",
+        "NoneTargeted": "대상이 없을 때만",
+        "Off": "강제하지 않음 (midi 설정 그대로)"
+      },
+      "Takeover": {
+        "Name": "카드형 대상 지정 사용",
+        "Hint": "midi의 대상 확인 창 대신 카드·바닥 사거리·커서 거리 표시로 대상을 고릅니다. 끄면 midi 창이 그대로 나옵니다."
+      },
+      "AutoConfirm": {
+        "Name": "단일 대상은 클릭 즉시 확정",
+        "Hint": "대상이 1명인 능력은 토큰을 누르면 바로 굴립니다. 여러 명을 고르는 능력은 Enter나 확정 버튼으로 확정합니다."
+      },
+      "AttackSingle": {
+        "Name": "공격은 대상 1명",
+        "Hint": "대상 수가 정해지지 않은 공격 활동(무기 공격 등)은 1명만 고르게 하고, 클릭 즉시 확정합니다. 끄면 midi 기본값(제한 없음)을 따릅니다."
+      },
+      "ShowFloor": {
+        "Name": "바닥에 사거리 표시",
+        "Hint": "대상을 고르는 동안 시전자 주변 바닥에 사거리(청록)와 장거리(주황) 범위를 그립니다. 이 화면에서만 보입니다."
+      },
+      "ShowDistance": {
+        "Name": "커서에 거리 표시",
+        "Hint": "커서나 가리킨 토큰까지의 거리를 커서 옆에 띄웁니다."
+      },
+      "ShowAimLine": {
+        "Name": "조준선 표시",
+        "Hint": "대상을 고르는 동안 시전자에서 커서·가리킨 토큰까지 곡선 조준선을, 이미 고른 대상까지는 옅은 곡선을 그립니다. 조준선 색은 사거리 상태(청록·주황·빨강)를 따릅니다. 이 화면에서만 보입니다."
+      }
+    },
+    "Card": {
+      "Aria": "대상 지정",
+      "Kicker": "대상 지정",
+      "Confirm": "확정",
+      "Cancel": "취소",
+      "Remove": "누르면 대상에서 뺍니다",
+      "Range": "사거리 {range} {units}",
+      "RangeLong": "사거리 {range} {units} · 장거리 {long} {units}",
+      "Touch": "접촉 {range} {units}",
+      "Area": "범위 효과: 지정된 대상을 확인하세요",
+      "NoRange": "사거리 제한 없음",
+      "CountAny": "{n}명",
+      "HintSingle": "토큰을 클릭해 대상을 고르세요",
+      "HintMulti": "토큰을 클릭해 여러 명을 고르세요 · 다시 누르면 해제 · Enter로 확정"
+    },
+    "Reticle": {
+      "Invalid": "대상 불가",
+      "Long": "장거리(불리)",
+      "OutOfRange": "사거리 밖"
+    },
+    "Notify": {
+      "Invalid": "이 능력으로는 그 토큰을 대상으로 할 수 없습니다.",
+      "Max": "최대 {max}명까지 고를 수 있습니다.",
+      "NoMidi": "Late Targeting은 midi-qol이 켜져 있어야 작동합니다."
+    }
+  }
+}

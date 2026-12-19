@@ -1,0 +1,128 @@
+// Late Targeting: use first, pick targets after.
+// 1. Asks for targets on the uses a person starts (see initiation.mjs); code-started uses go to midi untouched.
+// 2. Replaces midi's confirmation window with a card + range floor + cursor reticle.
+//    midi still decides everything (valid targets, max count, range, what Roll does).
+// Everything drawn here is local to each screen: no sockets, no broadcast animations, no document writes.
+import { MODULE_ID, setting, t } from "./util.mjs";
+import { LateTargetingSession } from "./session.mjs";
+import { choosesTargets, claim, personEvent, shouldAsk } from "./initiation.mjs";
+
+const sessions = new WeakMap();
+let active = null;
+/** Read-only handle for macros and tests: the targeting session on screen, if any. */
+globalThis.LateTargeting = { get session() { return active; }, shouldAsk, choosesTargets };
+
+Hooks.once("init", () => registerSettings());
+
+/** Exported so a test harness can load the module into an already-running client. */
+export function registerSettings() {
+  if (game.settings.settings.has(`${MODULE_ID}.forceMode`)) return;
+  game.settings.register(MODULE_ID, "forceMode", {
+    name: "LATETARGETING.Settings.ForceMode.Name", hint: "LATETARGETING.Settings.ForceMode.Hint",
+    scope: "world", config: true, type: String, default: "always",
+    choices: {
+      always: "LATETARGETING.Settings.ForceMode.Always",
+      noneTargeted: "LATETARGETING.Settings.ForceMode.NoneTargeted",
+      off: "LATETARGETING.Settings.ForceMode.Off",
+    },
+  });
+  game.settings.register(MODULE_ID, "takeover", {
+    name: "LATETARGETING.Settings.Takeover.Name", hint: "LATETARGETING.Settings.Takeover.Hint",
+    scope: "world", config: true, type: Boolean, default: true,
+  });
+  game.settings.register(MODULE_ID, "autoConfirmSingle", {
+    name: "LATETARGETING.Settings.AutoConfirm.Name", hint: "LATETARGETING.Settings.AutoConfirm.Hint",
+    scope: "world", config: true, type: Boolean, default: true,
+  });
+  game.settings.register(MODULE_ID, "attackSingleTarget", {
+    name: "LATETARGETING.Settings.AttackSingle.Name", hint: "LATETARGETING.Settings.AttackSingle.Hint",
+    scope: "world", config: true, type: Boolean, default: true,
+  });
+  game.settings.register(MODULE_ID, "showFloor", {
+    name: "LATETARGETING.Settings.ShowFloor.Name", hint: "LATETARGETING.Settings.ShowFloor.Hint",
+    scope: "client", config: true, type: Boolean, default: true,
+  });
+  game.settings.register(MODULE_ID, "showDistance", {
+    name: "LATETARGETING.Settings.ShowDistance.Name", hint: "LATETARGETING.Settings.ShowDistance.Hint",
+    scope: "client", config: true, type: Boolean, default: true,
+  });
+  game.settings.register(MODULE_ID, "showAimLine", {
+    name: "LATETARGETING.Settings.ShowAimLine.Name", hint: "LATETARGETING.Settings.ShowAimLine.Hint",
+    scope: "client", config: true, type: Boolean, default: true,
+  });
+}
+
+// Up to 0.2.5 this module wrote midi's (client-scope) Target Confirmation setting to "always" on every
+// client, which also stopped every use that other modules start from code. Hand it back once per client,
+// and only when it still holds exactly what we wrote; anything a person set there themselves stays.
+const RELEASED = `${MODULE_ID}.midiSettingReleased`;
+const MIDI_TRIGGERS = ["hasAttack", "hasCreatureTarget", "targetSelf", "allies", "mixedDisposition", "longRange", "inCover", "hasAoE", "hasRangedAoE"];
+export async function releaseForcedMidiSetting() {
+  try { if (globalThis.localStorage?.getItem(RELEASED)) return; } catch { return; }
+  let current;
+  try { current = game.settings.get("midi-qol", "TargetConfirmation"); } catch { return; }
+  const ours = current && typeof current === "object" && current.enabled && current.noneTargeted && !MIDI_TRIGGERS.some(k => current[k]);
+  if (ours) {
+    try { await game.settings.set("midi-qol", "TargetConfirmation", { ...current, enabled: false, always: false, noneTargeted: false }); }
+    catch (err) { console.warn(`${MODULE_ID} | could not hand back midi-qol Target Confirmation`, err); return; }
+  }
+  try { globalThis.localStorage?.setItem(RELEASED, "1"); } catch { /* private mode: try again next load */ }
+}
+
+Hooks.once("ready", () => {
+  if (!game.modules.get("midi-qol")?.active) {
+    if (game.user.isGM) ui.notifications.warn(t("Notify.NoMidi"));
+    return;
+  }
+  releaseForcedMidiSetting();
+});
+
+// midi calls this for every use before it picks targets, with the usage config it reads them from.
+Hooks.on("midi-qol.preTargeting", (data) => {
+  const activity = data?.activity, usage = data?.config;
+  if (!activity || !usage) return;
+  const ev = usage.event;
+  const ask = shouldAsk({ activity, usage, mode: setting("forceMode"), targetCount: game.user?.targets?.size ?? 0 });
+  if (personEvent(ev) && choosesTargets(activity)) claim(ev);
+  if (!ask) return;
+  usage.midiOptions ??= {};
+  usage.midiOptions.workflowOptions ??= {};
+  usage.midiOptions.workflowOptions.targetConfirmation = "always";
+  // midi copied the options into the workflow before this hook; activities whose target count scales
+  // with the slot confirm later, from that copy.
+  if (usage.workflow?.workflowOptions) usage.workflow.workflowOptions.targetConfirmation = "always";
+});
+
+// midi's dialog class registers as "TargetConfirmationDialog", so ApplicationV2 fires these hooks.
+Hooks.on("renderTargetConfirmationDialog", (app, element) => {
+  if (!setting("takeover")) return;
+  let session = sessions.get(app);
+  if (session) { element?.classList?.add("lt-midi-hidden"); session.syncTargets(); return; }
+  try {
+    session = new LateTargetingSession(app);
+    session.start();
+    sessions.set(app, session);
+    active = session;
+    element?.classList?.add("lt-midi-hidden");
+  } catch (err) {
+    // Never leave the player stuck: fall back to midi's own window.
+    console.error(`${MODULE_ID} | targeting card failed, showing midi's dialog`, err);
+    session?.end();
+    element?.classList?.remove("lt-midi-hidden");
+  }
+});
+
+Hooks.on("closeTargetConfirmationDialog", (app) => {
+  const s = sessions.get(app);
+  s?.end();
+  if (active === s) active = null;
+  sessions.delete(app);
+});
+
+// Scene change mid-targeting: midi's dialog stays, our canvas drawings must not dangle.
+Hooks.on("canvasTearDown", () => {
+  for (const app of foundry.applications.instances?.values?.() ?? []) {
+    const s = sessions.get(app);
+    if (s) { s.reticle?.destroy(); s.reticle = null; }
+  }
+});

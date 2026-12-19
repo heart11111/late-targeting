@@ -1,0 +1,68 @@
+# Late Targeting
+
+Use the ability first, then choose targets.
+
+Requires: Foundry 13–14, the dnd5e system (5–6) and midi-qol (13–14).
+
+## Install
+In Foundry: **Add-on Modules → Install Module**, paste this manifest URL and install:
+
+```
+https://github.com/heart11111/late-targeting/releases/latest/download/module.json
+```
+
+## What it does
+- **Late targeting for the uses a person starts.** midi-qol renamed its old "Late Targeting" to *Target Confirmation* in 11.2.2.
+  When a player uses an activity from the character sheet, an action bar or a hotbar macro, this module asks midi to confirm targets for that one use (world setting *레이트 타게팅 강제*: always / only with no targets / off).
+  midi's own Target Confirmation setting is left alone. Version 0.2.5 and older wrote it to "always" on every client; 0.3.0 hands that value back once per client, and only if it is still exactly what the old version wrote.
+- **Card-style targeting.** midi's confirmation window is hidden and replaced with:
+  - a card above the hotbar showing the item art, its name, its range, the chosen targets and a count (e.g. 2 / 3);
+  - the range drawn on the floor (normal range cyan, long range amber), following the scene's diagonal rule;
+  - a reticle at the cursor with the distance, and the name, distance and range state of the hovered token (long range: disadvantage / out of range / not a valid target).
+  - an aim beam from the caster that stays on the cursor: a plain straight line that swells and brightens toward the cursor, with a soft glow in the range colour, and faint lines to targets already chosen (client setting *조준선 표시*). It is local drawing only and ends with the targeting, before any roll or animation starts.
+- **Click to target.** Click a token to target it and click again to remove it. Multi-target abilities keep adding targets up to their limit. Enter confirms, Esc cancels.
+  A single-target ability, and any attack with no target count, rolls as soon as you click.
+  Range is only shown, never enforced: an out-of-range click goes to midi like any other, and midi's own range setting decides.
+
+## Design rules
+- midi keeps all the logic: valid targets, the maximum count, range and cover checks, and what Roll does. The card presses midi's own Roll and Cancel buttons.
+- All drawing is local. There are no sockets, no broadcast animations and no document writes. The only network traffic is choosing a target, which is Foundry's normal target sync.
+- It stays light. The floor is drawn once as one or two polygons. The reticle redraws only when something changes (about 0.04 ms per draw). The card animates only opacity and transform.
+- It doesn't depend on any one automation module. The rule is about who started a use, not which module:
+  - a person's use carries the input event that started it (`activity.use({ event })`); only that use gets `workflowOptions.targetConfirmation: "always"`;
+  - a use that code starts (extra attacks, reactions, follow-ups and automation macros) names its targets, sets its own `targetConfirmation`, has no event, or re-sends an event another use already claimed. It goes to midi untouched, as if this module were not installed;
+  - whenever midi does show its Target Confirmation window, for whatever reason, the card replaces it.
+  While a template preview is up, or while another module has the `late-targeting-yield` class on `<body>` for its own crosshair, the module stands down.
+
+## Hooks for other modules
+Late Targeting itself sends nothing over the network. It fires local hooks on the aiming user's client, so another module can add its own effects or restyle the aim. If Late Targeting is off, these hooks never fire and that module's settings are simply unused.
+
+Every hook gets `(info, data)`. `info` is the same frozen object for the whole aim: `{ id, user, actor, item, activity, caster, hasTemplate }`.
+
+| Hook | `data` |
+|---|---|
+| `lateTargeting.start` | `{ max, range, targets, style }`. Fill `style.reticle` / `style.line` (see below) synchronously; they apply right away. |
+| `lateTargeting.aim` | `{ point, token, band }`. Sent at most once per frame, and only when something changed. `band` is `normal` / `dis` / `fail`. |
+| `lateTargeting.targets` | `{ targets }`, the chosen tokens. |
+| `lateTargeting.end` | `{ confirmed, targets }` |
+
+### Style
+Anything you leave out keeps the default. Colours are `"#rrggbb"`; when a colour is left out, the range colour is used (cyan, amber or red).
+
+- `reticle` (the cursor mark):
+  - `shape`: `ring` / `cross` / `diamond` / `dot` / `none`
+  - `color`
+  - `size`: px, default 16
+  - `img`: an image or webm path drawn instead of the shape
+  - `spin`: degrees per second; this is the only option that redraws every frame
+- `line` (the caster→target line):
+  - `shape`: `beam` (default, plain line on the cursor) / `arc` / `straight` / `none`
+  - `color`
+  - `width`: px, default 2.2
+  - `dash`, `glow`, `arrow`: booleans (`arrow` is for `arc` / `straight`)
+  - `curve`: 0–0.5, default 0.16 (`arc` only)
+
+A module can, for example, read a style from a flag on the item or activity being used and copy it into `data.style` in its `lateTargeting.start` listener.
+
+## License
+[MIT](LICENSE)
