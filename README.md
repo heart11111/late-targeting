@@ -39,6 +39,7 @@ midi-qol needs DAE, libWrapper and socketlib. CPR 2 needs CAT; CPR 1 needs Times
   - an aim beam from the caster that stays on the cursor: a plain straight line that swells and brightens toward the cursor, with a soft glow in the range colour, and faint lines to targets already chosen (client setting *Show aim line*). It is local drawing only and ends with the targeting, before any roll or animation starts.
 - **Click to target.** Click a token to target it and click again to remove it. Multi-target abilities keep adding targets up to their limit. Enter confirms, Esc cancels.
   A single-target ability, and any attack with no target count, rolls as soon as you click.
+- **Areas stay as they are.** An ability that places a template (sphere, cone, line, ...) is left to midi: placing the template after use already picks the targets. If midi's own Target Confirmation setting asks to review an area, the card shows that review.
   Range is only shown, never enforced: an out-of-range click goes to midi like any other, and midi's own range setting decides.
 
 ## Design rules

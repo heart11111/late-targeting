@@ -6,6 +6,7 @@
 // - Uses that code starts on the side (extra attacks, reactions, follow-ups, automation macros)
 //   either name their targets, set their own targetConfirmation, carry no event, or
 //   carry the event of the use they hang off, which that use has already claimed.
+// Areas are left alone too: placing the template after use already is late targeting.
 // Only the first kind gets a per-use `workflowOptions.targetConfirmation = "always"`. Every other use
 // goes to midi exactly as if this module were not installed. midi's own Target Confirmation setting
 // is never touched, so whatever a table set there keeps working on top.
@@ -25,6 +26,11 @@ export function choosesTargets(activity) {
   if (confirm === "never") return false;
   if (activity.item?.type === "tool" && !affects) return false;
   return true;
+}
+
+/** An area the player places after use (sphere, cone, line...): that placement is the late targeting. */
+export function placesTemplate(activity) {
+  return !!activity?.target?.template?.type;
 }
 
 /** A real input event from this browser that no other use has started from yet. */
@@ -48,6 +54,7 @@ export function shouldAsk({ activity, usage, mode, targetCount = 0 }) {
   if (wo.forceCompletion || wo.attackPerTarget) return false;
   if (!personEvent(usage?.event)) return false;
   if (!choosesTargets(activity)) return false;
+  if (placesTemplate(activity)) return false;                  // placing the area already picks the targets
   if (mode === "noneTargeted" && targetCount > 0) return false;
   return true;
 }
