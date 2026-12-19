@@ -70,7 +70,7 @@ export function registerSettings() {
   });
   game.settings.register(MODULE_ID, "targetMarkerColor", {
     name: "LATETARGETING.Settings.TargetMarkerColor.Name", hint: "LATETARGETING.Settings.TargetMarkerColor.Hint",
-    scope: "client", config: true, type: String, default: "#ff3b3b",
+    scope: "client", config: true, type: String, default: "#3a8dff",
     onChange: () => onMarkerSettingChange(),
   });
 }

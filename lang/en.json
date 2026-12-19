@@ -41,7 +41,7 @@
       },
       "TargetMarkerColor": {
         "Name": "Target marker colour",
-        "Hint": "Colour of the target marker, as a hex code such as #ff3b3b."
+        "Hint": "Colour of the target marker, as a hex code such as #3a8dff."
       },
       "FloorStyle": {
         "Name": "Range floor style",

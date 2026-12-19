@@ -41,7 +41,7 @@
       },
       "TargetMarkerColor": {
         "Name": "대상 표시 색",
-        "Hint": "대상 표시 색을 #ff3b3b 같은 16진 색 코드로 적습니다."
+        "Hint": "대상 표시 색을 #3a8dff 같은 16진 색 코드로 적습니다."
       },
       "FloorStyle": {
         "Name": "사거리 바닥 모양",

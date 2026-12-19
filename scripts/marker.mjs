@@ -9,7 +9,7 @@ import { setting } from "./util.mjs";
 import { INTRO, lockOn } from "./marker-shape.mjs";
 import { parseColor } from "./style.mjs";
 
-const DEFAULT_COLOR = 0xff3b3b;
+const DEFAULT_COLOR = 0x3a8dff;
 const SHADOW = 0x07080c;
 const marks = new Map();          // token id -> mark
 let ticking = false;
