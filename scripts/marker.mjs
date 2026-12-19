@@ -1,12 +1,12 @@
-// Target markers: a clear square mark (corner brackets, four arrows pointing in) on every token this user targets, in place of Foundry's small
-// corner arrows (other users' target pips stay). Drawn by code on this screen only: no image or video
-// files, no sockets, no document writes.
-// Each mark is a child of its token, so it follows movement and hides with the token. Shapes are built
-// once (and again only when the token's size or the zoom changes a lot).
-// It moves only for a moment when the token is targeted (it closes in and settles), then holds still:
-// the ticker runs only during that lock-on.
+// Target markers: a glowing crosshair reticle on the ground under every token this user targets, in place
+// of Foundry's small corner arrows (other users' target pips stay). Drawn by code on this screen only:
+// no image or video files, no sockets, no document writes.
+// The reticle lives in the primary canvas group, sorted under the tokens at the token's elevation, so it
+// reads as painted on the floor. Line widths follow the grid size, so zooming needs no redraw. It moves
+// only for a moment when the token is targeted (it closes in and settles), then holds still: the ticker
+// runs only during that lock-on.
 import { setting } from "./util.mjs";
-import { INTRO, chevron, lockOn } from "./marker-shape.mjs";
+import { INTRO, lockOn } from "./marker-shape.mjs";
 import { parseColor } from "./style.mjs";
 
 const DEFAULT_COLOR = 0xff3b3b;
@@ -21,87 +21,75 @@ function mode() {
 }
 export function markersOn() { return mode() !== "off"; }
 function color() { return parseColor(setting("targetMarkerColor")) ?? DEFAULT_COLOR; }
-function zoom() { return canvas?.stage?.scale?.x || 1; }
 function mine(token) { return !!token?.targeted?.has?.(game.user); }
 
 /* ---------------- building ---------------- */
 
 function build(token) {
-  const box = new PIXI.Container();
-  box.name = "late-targeting-marker"; box.eventMode = "none";
-  const burst = box.addChild(new PIXI.Graphics());
-  const glow = box.addChild(new PIXI.Graphics());
-  const ring = box.addChild(new PIXI.Graphics());
-  const chevrons = [0, 1, 2, 3].map(() => box.addChild(new PIXI.Graphics()));
-  const m = { token, box, burst, glow, ring, chevrons, born: performance.now(), key: "" };
-  token.addChild(box);
-  shape(m);
-  return m;
+  const Primary = foundry.canvas?.primary?.PrimaryGraphics;
+  if (!Primary || !canvas.primary) return null;     // no primary group: Foundry's arrows stay
+  const g = new Primary({ name: "late-targeting-marker" });
+  g.sortLayer = foundry.canvas.groups?.PrimaryCanvasGroup?.SORT_LAYERS?.TOKENS ?? 700;
+  g.sort = -1e9;                                     // under every token at this elevation, over tiles and the background
+  g.eventMode = "none";
+  canvas.primary.addChild(g);
+  return { token, g, born: performance.now(), key: "", drawnAt: -1 };
 }
 
-/** (Re)draw the static shapes for the token's current size, the zoom and the colour. */
-function shape(m) {
-  const { token } = m;
-  const px = 1 / zoom(), col = color();
-  const pad = Math.min(token.w, token.h) * 0.08;
-  const hw = token.w / 2 + pad, hh = token.h / 2 + pad, rad = Math.min(hw, hh) * 0.18;
-  const key = `${token.w}|${token.h}|${px.toFixed(2)}|${col}`;
-  if (key === m.key) return;
-  m.key = key; m.hw = hw; m.hh = hh; m.rad = rad; m.px = px;
+/**
+ * Draw the reticle around (0,0). `k` is the lock-on burst progress (0..1) or null once settled.
+ * Sizes are in scene pixels, from the token size and the grid size.
+ */
+function draw(m, k) {
+  const { token, g } = m;
+  const s = canvas.grid?.size || 100, col = color();
+  const R = Math.max(token.w, token.h) / 2 * 0.98;
+  const u = s / 100;                                  // one "point" on a 100 px grid
   const cap = { cap: PIXI.LINE_CAP?.ROUND ?? "round", join: PIXI.LINE_JOIN?.ROUND ?? "round" };
-  const frame = g => g.drawRoundedRect(-hw, -hh, hw * 2, hh * 2, rad);
+  g.clear();
 
-  // Glow: a soft tinted square with three soft strokes, so the mark reads on bright and dark maps alike.
-  const gl = m.glow; gl.clear();
-  gl.lineStyle(0).beginFill(col, 0.1); frame(gl); gl.endFill();
-  for (const [w, al] of [[18, 0.1], [11, 0.18], [6, 0.28]]) { gl.lineStyle({ width: w * px, color: col, alpha: al }); frame(gl); }
+  // Soft light pooled on the floor.
+  for (const [r, a] of [[1.05, 0.07], [0.8, 0.07], [0.55, 0.08]]) g.lineStyle(0).beginFill(col, a).drawCircle(0, 0, R * r).endFill();
+  // Glow around the outer ring.
+  for (const [w, a] of [[16, 0.08], [10, 0.14], [6, 0.22]]) g.lineStyle({ width: w * u, color: col, alpha: a }).drawCircle(0, 0, R);
 
-  // Frame: dark under-stroke and a thin square, then thick corner brackets with a white core.
-  const r = m.ring; r.clear();
-  r.lineStyle({ width: 8 * px, color: SHADOW, alpha: 0.35, ...cap }); frame(r);
-  r.lineStyle({ width: 2 * px, color: col, alpha: 0.65, ...cap }); frame(r);
-  const arm = Math.min(hw, hh) * 0.5;
-  for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
-    const x = sx * hw, y = sy * hh;
-    for (const [w, c, al] of [[10 * px, SHADOW, 0.55], [6.5 * px, col, 1], [2 * px, 0xffffff, 0.8]]) {
-      r.lineStyle({ width: w, color: c, alpha: al, ...cap }).moveTo(x, y - sy * arm).lineTo(x, y).lineTo(x - sx * arm, y);
-    }
+  // Outer ring: dark under-stroke for contrast, bright ring, white core.
+  g.lineStyle({ width: 6 * u, color: SHADOW, alpha: 0.35 }).drawCircle(0, 0, R);
+  g.lineStyle({ width: 3.6 * u, color: col, alpha: 1 }).drawCircle(0, 0, R);
+  g.lineStyle({ width: 1.1 * u, color: 0xffffff, alpha: 0.55 }).drawCircle(0, 0, R);
+  // Inner ring.
+  g.lineStyle({ width: 2.2 * u, color: col, alpha: 0.9 }).drawCircle(0, 0, R * 0.52);
+
+  // Crosshair: four bars that cross the outer ring, with a gap round the centre.
+  for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const a0 = R * 0.26, a1 = R * 1.24;
+    g.lineStyle({ width: 4.6 * u, color: SHADOW, alpha: 0.35, ...cap }).moveTo(dx * a0, dy * a0).lineTo(dx * a1, dy * a1);
+    g.lineStyle({ width: 2.8 * u, color: col, alpha: 1, ...cap }).moveTo(dx * a0, dy * a0).lineTo(dx * a1, dy * a1);
   }
+  // Centre dot.
+  g.lineStyle(0).beginFill(col, 1).drawCircle(0, 0, Math.max(2.5 * u, R * 0.07)).endFill();
 
-  // Chevrons: four arrows just off the corners, pointing in.
-  const unit = Math.min(hw, hh);
-  const size = Math.max(0.3, Math.min(0.42, (38 * px) / unit));
-  const off = unit * 0.16;
-  m.chevrons.forEach((g, i) => {
-    const [sx, sy] = [[1, 1], [-1, 1], [-1, -1], [1, -1]][i];
-    const a = Math.atan2(sy, sx);
-    const pts = chevron(a, 0, size).map(v => v * unit);
-    g.clear().lineStyle({ width: 3.5 * px, color: SHADOW, alpha: 0.85, ...cap }).beginFill(col, 1).drawPolygon(pts).endFill();
-    g.lineStyle({ width: 1.2 * px, color: 0xffffff, alpha: 0.7, ...cap }).drawPolygon(pts);
-    g.position.set(sx * (hw + off), sy * (hh + off));
-  });
+  // Lock-on: one ring that flashes outward as it lands.
+  if (k != null) g.lineStyle({ width: (7 - 5 * k) * u, color: col, alpha: 0.7 * (1 - k) }).drawCircle(0, 0, R * (1 + 0.6 * k));
 }
 
-/* ---------------- lock-on ---------------- */
+/* ---------------- placing ---------------- */
 
 function place(m, now) {
-  const { token, box } = m;
-  if (!token || token.destroyed || box.destroyed) return false;
-  if (box.parent !== token) token.addChild(box);
-  shape(m);
-  const c = token.document.getCenterPoint({ x: 0, y: 0 });
-  box.position.set(c.x, c.y);
-  box.visible = !token.document.isSecret;
+  const { token, g } = m;
+  if (!token || token.destroyed || !g || g.destroyed) return false;
+  const off = token.document.getCenterPoint({ x: 0, y: 0 });
+  g.position.set(token.position.x + off.x, token.position.y + off.y);
+  g.elevation = token.document.elevation ?? 0;
+  g.visible = !!token.visible && !token.document.isSecret;
   const still = mode() === "still";
-  const age = (now - m.born) / 1000;
-  const lk = still ? { scale: 1, alpha: 1, burst: null } : lockOn(age);
-  box.alpha = lk.alpha;
-  box.scale.set(lk.scale);
-  const b = m.burst; b.clear();
-  if (lk.burst != null) {
-    const k = lk.burst;
-    const f = (1 + 0.45 * k) / lk.scale;
-    b.lineStyle({ width: (8 - 6 * k) * m.px, color: color(), alpha: 0.7 * (1 - k) }).drawRoundedRect(-m.hw * f, -m.hh * f, m.hw * 2 * f, m.hh * 2 * f, m.rad);
+  const lk = still ? { scale: 1, alpha: 1, burst: null } : lockOn((now - m.born) / 1000);
+  g.alpha = lk.alpha;
+  g.scale.set(lk.scale);
+  const key = `${token.w}|${token.h}|${canvas.grid?.size}|${color()}`;
+  if (lk.burst != null || key !== m.key || m.drawnAt !== null) {
+    draw(m, lk.burst);
+    m.key = key; m.drawnAt = lk.burst;              // null once settled: no more redraws
   }
   return true;
 }
@@ -120,7 +108,7 @@ function hideArrows(token, hide) { if (token?.targetArrows && !token.targetArrow
 function drop(id) {
   const m = marks.get(id); if (!m) return;
   hideArrows(m.token, false);
-  if (!m.box.destroyed) m.box.destroy({ children: true });
+  if (m.g && !m.g.destroyed) m.g.destroy();
   marks.delete(id);
 }
 
@@ -135,8 +123,12 @@ export function syncMarkers({ fresh = [] } = {}) {
   const now = performance.now();
   for (const t of want) {
     let m = marks.get(t.id);
-    if (!m || m.box.destroyed || m.token !== t) { if (m) drop(t.id); m = build(t); marks.set(t.id, m); }
-    else if (fresh.includes(t)) m.born = now;
+    if (!m || m.g.destroyed || m.token !== t) {
+      if (m) drop(t.id);
+      m = build(t);
+      if (!m) continue;
+      marks.set(t.id, m);
+    } else if (fresh.includes(t)) { m.born = now; m.drawnAt = -1; }
     hideArrows(t, true);
     place(m, now);
   }
@@ -167,9 +159,9 @@ export function registerMarkerHooks() {
   });
   Hooks.on("refreshToken", (token) => {
     // Foundry's corner arrows give way to the mark; everything else Foundry draws stays (other users' pips too).
-    hideArrows(token, markersOn() && mine(token));
     const m = marks.get(token.id);
-    if (m && !ticking) place(m, performance.now());
+    hideArrows(token, markersOn() && mine(token) && !!m);
+    if (m && !ticking) place(m, performance.now());   // follows movement, size and visibility changes
   });
   Hooks.on("drawToken", (token) => { if (mine(token)) queueMicrotask(() => syncMarkers()); });
   Hooks.on("deleteToken", () => queueMicrotask(() => syncMarkers()));

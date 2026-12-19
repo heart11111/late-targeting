@@ -18,15 +18,3 @@ export function lockOn(age) {
   const b = age / (INTRO * 1.6);
   return { scale, alpha, burst: b < 1 ? b : null, done: t >= 1 && b >= 1 };
 }
-
-/**
- * One inward-pointing chevron at `angle` (radians), its tip `reach` radii from the centre.
- * Returns flat [x, y, ...] points around (0,0) in radius units: tip, right wing, notch, left wing.
- */
-export function chevron(angle, reach, size = 0.2) {
-  const c = Math.cos(angle), s = Math.sin(angle);
-  const at = (along, side) => [c * along - s * side, s * along + c * side];
-  const tip = at(reach, 0), back = reach + size, notch = reach + size * 0.45;
-  const r = at(back, size * 0.62), n = at(notch, 0), l = at(back, -size * 0.62);
-  return [...tip, ...r, ...n, ...l];
-}

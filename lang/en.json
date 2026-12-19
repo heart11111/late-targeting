@@ -34,7 +34,7 @@
       },
       "TargetMarker": {
         "Name": "Target marker",
-        "Hint": "How the tokens you target are marked: a square frame with corner brackets and four arrows pointing in. Lock-on: it closes in for a moment when you target, then holds still. Still: it just appears. Off: Foundry's own corner arrows. Works for every way of targeting, not only this module's card. Only you see it; other players still see their own marks.",
+        "Hint": "How the tokens you target are marked: a glowing crosshair reticle on the ground under the token. Lock-on: it closes in for a moment when you target, then holds still. Still: it just appears. Off: Foundry's own corner arrows. Works for every way of targeting, not only this module's card. Only you see it; other players still see their own marks.",
         "Animated": "Lock-on",
         "Still": "Still",
         "Off": "Off (Foundry arrows)"
