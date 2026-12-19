@@ -3,9 +3,6 @@
 
 /** How long the lock-on takes when a token becomes a target, in seconds. */
 export const INTRO = 0.32;
-/** Where the arrows sit, in ring radii from the centre. */
-export const REACH = 1.24;
-
 const clamp01 = v => Math.min(1, Math.max(0, v));
 const easeOutBack = t => { const c = 1.6; const u = t - 1; return 1 + (c + 1) * u * u * u + c * u * u; };
 
@@ -20,15 +17,6 @@ export function lockOn(age) {
   const alpha = clamp01(age / (INTRO * 0.6));
   const b = age / (INTRO * 1.6);
   return { scale, alpha, burst: b < 1 ? b : null, done: t >= 1 && b >= 1 };
-}
-
-/**
- * The dashes of a ring as [startAngle, endAngle] pairs: `count` dashes filling `fill` of the circle.
- */
-export function dashes(count = 12, fill = 0.55, offset = 0) {
-  const step = (Math.PI * 2) / count, len = step * fill, out = [];
-  for (let i = 0; i < count; i++) out.push([offset + i * step, offset + i * step + len]);
-  return out;
 }
 
 /**

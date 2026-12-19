@@ -28,6 +28,9 @@ export function choosesTargets(activity) {
   return true;
 }
 
+/** Range "self" (most potions in the 2024 rules): the user is the one it is for. */
+export function selfRange(activity) { return activity?.range?.units === "self"; }
+
 /** An area the player places after use (sphere, cone, line...): that placement is the late targeting. */
 export function placesTemplate(activity) {
   return !!activity?.target?.template?.type;
@@ -55,9 +58,23 @@ export function shouldAsk({ activity, usage, mode, targetCount = 0 }) {
   if (!personEvent(usage?.event)) return false;
   if (!choosesTargets(activity)) return false;
   if (placesTemplate(activity)) return false;                  // placing the area already picks the targets
+  if (selfRange(activity)) return false;                       // used on yourself: see selfTargets
   if (mode === "noneTargeted" && targetCount > 0) return false;
   return true;
 }
 
 /** Mark the event as used up, so code that re-sends it with a follow-up use is not taken for the player. */
 export function claim(ev) { if (ev && typeof ev === "object") claimed.add(ev); }
+
+/**
+ * A person's own use of a range-"self" activity that still names a creature target (a potion you drink):
+ * no card, and the caster becomes the target, so a target left over from an earlier attack never gets it.
+ * Returns true when the caller should hand the caster to midi as `midiOptions.targetsToUse`.
+ */
+export function selfTargets({ activity, usage, mode }) {
+  if (!mode || mode === "off") return false;
+  const mo = usage?.midiOptions ?? {}, wo = mo.workflowOptions ?? {};
+  if (wo.targetConfirmation || has(mo.targetUuids) || has(mo.targetsToUse)) return false;
+  if (!personEvent(usage?.event)) return false;
+  return choosesTargets(activity) && !placesTemplate(activity) && selfRange(activity);
+}

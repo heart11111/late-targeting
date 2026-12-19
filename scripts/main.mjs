@@ -4,9 +4,9 @@
 // 3. Marks every token this user targets with an animated lock-on (marker.mjs), any time, not only here.
 //    midi still decides everything (valid targets, max count, range, what Roll does).
 // Everything drawn here is local to each screen: no sockets, no broadcast animations, no document writes.
-import { MODULE_ID, setting, t } from "./util.mjs";
+import { MODULE_ID, casterToken, setting, t } from "./util.mjs";
 import { LateTargetingSession } from "./session.mjs";
-import { choosesTargets, claim, personEvent, shouldAsk } from "./initiation.mjs";
+import { choosesTargets, claim, personEvent, selfTargets, shouldAsk } from "./initiation.mjs";
 import { onMarkerSettingChange, registerMarkerHooks, syncMarkers } from "./marker.mjs";
 
 const sessions = new WeakMap();
@@ -44,6 +44,11 @@ export function registerSettings() {
   game.settings.register(MODULE_ID, "showFloor", {
     name: "LATETARGETING.Settings.ShowFloor.Name", hint: "LATETARGETING.Settings.ShowFloor.Hint",
     scope: "client", config: true, type: Boolean, default: true,
+  });
+  game.settings.register(MODULE_ID, "floorStyle", {
+    name: "LATETARGETING.Settings.FloorStyle.Name", hint: "LATETARGETING.Settings.FloorStyle.Hint",
+    scope: "client", config: true, type: String, default: "tiles",
+    choices: { tiles: "LATETARGETING.Settings.FloorStyle.Tiles", outline: "LATETARGETING.Settings.FloorStyle.Outline" },
   });
   game.settings.register(MODULE_ID, "showDistance", {
     name: "LATETARGETING.Settings.ShowDistance.Name", hint: "LATETARGETING.Settings.ShowDistance.Hint",
@@ -101,8 +106,15 @@ Hooks.on("midi-qol.preTargeting", (data) => {
   const activity = data?.activity, usage = data?.config;
   if (!activity || !usage) return;
   const ev = usage.event;
-  const ask = shouldAsk({ activity, usage, mode: setting("forceMode"), targetCount: game.user?.targets?.size ?? 0 });
+  const mode = setting("forceMode");
+  const ask = shouldAsk({ activity, usage, mode, targetCount: game.user?.targets?.size ?? 0 });
+  const self = !ask && selfTargets({ activity, usage, mode });
   if (personEvent(ev) && choosesTargets(activity)) claim(ev);
+  if (self) {
+    const me = casterToken(activity.actor) ?? data.token?.object ?? data.token;
+    if (me?.id) { usage.midiOptions ??= {}; usage.midiOptions.targetsToUse = new Set([me]); }
+    return;
+  }
   if (!ask) return;
   usage.midiOptions ??= {};
   usage.midiOptions.workflowOptions ??= {};

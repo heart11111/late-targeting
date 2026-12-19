@@ -34,7 +34,7 @@
       },
       "TargetMarker": {
         "Name": "Target marker",
-        "Hint": "How the tokens you target are marked: a ring with four arrows pointing in. Lock-on: it closes in for a moment when you target, then holds still. Still: it just appears. Off: Foundry's own corner arrows. Works for every way of targeting, not only this module's card. Only you see it; other players still see their own marks.",
+        "Hint": "How the tokens you target are marked: a square frame with corner brackets and four arrows pointing in. Lock-on: it closes in for a moment when you target, then holds still. Still: it just appears. Off: Foundry's own corner arrows. Works for every way of targeting, not only this module's card. Only you see it; other players still see their own marks.",
         "Animated": "Lock-on",
         "Still": "Still",
         "Off": "Off (Foundry arrows)"
@@ -42,6 +42,12 @@
       "TargetMarkerColor": {
         "Name": "Target marker colour",
         "Hint": "Colour of the target marker, as a hex code such as #ff3b3b."
+      },
+      "FloorStyle": {
+        "Name": "Range floor style",
+        "Hint": "On a square grid: a rounded box on every cell in range (Boxes), or one outline around the whole range (Outline). Very large ranges and hex or gridless scenes always use the outline.",
+        "Tiles": "Boxes",
+        "Outline": "Outline"
       }
     },
     "Card": {

@@ -1,6 +1,6 @@
 // Range floor geometry. Pure functions (no Foundry globals) so they can be unit-tested.
-// The floor is drawn once per session as one or two polygons, not cell by cell,
-// so a 600 ft longbow range costs the same as a 5 ft reach.
+// The floor is drawn once per session: as rounded boxes, one per cell in range (rangeTiles, kept to the
+// scene and capped), or as one or two outline polygons (rangeOutline), which cost the same for any range.
 
 /** Foundry CONST.GRID_DIAGONALS values. */
 export const DIAGONALS = Object.freeze({
@@ -81,6 +81,34 @@ export function rangeOutline(box, rangeCells, diagonals) {
     left.push([box.c0 - w, row], [box.c0 - w, row + 1]);
   }
   return simplify([...right, ...left.reverse()]);
+}
+
+/**
+ * Every cell within range of a token box, for the tile view: [{col, row, band}] with band "normal"
+ * (within `normalCells`) or "long" (beyond it, within `longCells`). The token's own cells are left out.
+ * `clip` {c0,r0,c1,r1} keeps only cells inside the scene. Returns null when more than `limit` cells
+ * would be drawn, so the caller can fall back to the outline.
+ */
+export function rangeTiles(box, normalCells, longCells, diagonals, clip = null, limit = 6000) {
+  const far = Math.max(normalCells, longCells || 0);
+  if (!(far >= 1)) return [];
+  const reach = rowReach(far, diagonals);
+  const out = [];
+  for (let row = box.r0 - far; row <= box.r1 + far; row++) {
+    if (clip && (row < clip.r0 || row > clip.r1)) continue;
+    const dy = Math.max(0, box.r0 - row, row - box.r1), w = reach[dy];
+    if (w < 0) continue;
+    for (let col = box.c0 - w; col <= box.c1 + w; col++) {
+      if (clip && (col < clip.c0 || col > clip.c1)) continue;
+      const dx = Math.max(0, box.c0 - col, col - box.c1);
+      if (dx === 0 && dy === 0) continue;
+      const d = cellDistance(dx, dy, diagonals);
+      if (d > far + 1e-9) continue;
+      out.push({ col, row, band: d <= normalCells + 1e-9 ? "normal" : "long" });
+      if (out.length > limit) return null;
+    }
+  }
+  return out;
 }
 
 /** Range in scene units → whole cells (a 7 ft range on a 5 ft grid reaches 1 cell). */

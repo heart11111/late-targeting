@@ -1,4 +1,4 @@
-// Target markers: a clear mark on every token this user targets, in place of Foundry's small
+// Target markers: a clear square mark (corner brackets, four arrows pointing in) on every token this user targets, in place of Foundry's small
 // corner arrows (other users' target pips stay). Drawn by code on this screen only: no image or video
 // files, no sockets, no document writes.
 // Each mark is a child of its token, so it follows movement and hides with the token. Shapes are built
@@ -6,7 +6,7 @@
 // It moves only for a moment when the token is targeted (it closes in and settles), then holds still:
 // the ticker runs only during that lock-on.
 import { setting } from "./util.mjs";
-import { INTRO, REACH, chevron, dashes, lockOn } from "./marker-shape.mjs";
+import { INTRO, chevron, lockOn } from "./marker-shape.mjs";
 import { parseColor } from "./style.mjs";
 
 const DEFAULT_COLOR = 0xff3b3b;
@@ -43,36 +43,42 @@ function build(token) {
 function shape(m) {
   const { token } = m;
   const px = 1 / zoom(), col = color();
-  const unit = (Math.max(token.w, token.h) / 2) * 1.16;
+  const pad = Math.min(token.w, token.h) * 0.08;
+  const hw = token.w / 2 + pad, hh = token.h / 2 + pad, rad = Math.min(hw, hh) * 0.18;
   const key = `${token.w}|${token.h}|${px.toFixed(2)}|${col}`;
   if (key === m.key) return;
-  m.key = key; m.unit = unit; m.px = px;
+  m.key = key; m.hw = hw; m.hh = hh; m.rad = rad; m.px = px;
   const cap = { cap: PIXI.LINE_CAP?.ROUND ?? "round", join: PIXI.LINE_JOIN?.ROUND ?? "round" };
+  const frame = g => g.drawRoundedRect(-hw, -hh, hw * 2, hh * 2, rad);
 
-  // Glow: three soft strokes outside the ring, so the mark reads on bright and dark maps alike.
+  // Glow: a soft tinted square with three soft strokes, so the mark reads on bright and dark maps alike.
   const gl = m.glow; gl.clear();
-  gl.lineStyle(0).beginFill(col, 0.12).drawCircle(0, 0, unit).endFill();
-  for (const [w, al] of [[20, 0.12], [12, 0.2], [7, 0.3]]) gl.lineStyle({ width: w * px, color: col, alpha: al }).drawCircle(0, 0, unit);
+  gl.lineStyle(0).beginFill(col, 0.1); frame(gl); gl.endFill();
+  for (const [w, al] of [[18, 0.1], [11, 0.18], [6, 0.28]]) { gl.lineStyle({ width: w * px, color: col, alpha: al }); frame(gl); }
 
-  // Ring: dark under-stroke, faint full circle, then thick dashes with a white core.
+  // Frame: dark under-stroke and a thin square, then thick corner brackets with a white core.
   const r = m.ring; r.clear();
-  r.lineStyle({ width: 10 * px, color: SHADOW, alpha: 0.4, ...cap }).drawCircle(0, 0, unit);
-  r.lineStyle({ width: 2.5 * px, color: col, alpha: 0.7, ...cap }).drawCircle(0, 0, unit);
-  for (const [s0, e] of dashes(8, 0.62)) {
-    const sx = Math.cos(s0) * unit, sy = Math.sin(s0) * unit;
-    r.lineStyle({ width: 9.5 * px, color: SHADOW, alpha: 0.55, ...cap }).moveTo(sx, sy).arc(0, 0, unit, s0, e);
-    r.lineStyle({ width: 6.5 * px, color: col, alpha: 1, ...cap }).moveTo(sx, sy).arc(0, 0, unit, s0, e);
-    r.lineStyle({ width: 2 * px, color: 0xffffff, alpha: 0.8, ...cap }).moveTo(sx, sy).arc(0, 0, unit, s0, e);
+  r.lineStyle({ width: 8 * px, color: SHADOW, alpha: 0.35, ...cap }); frame(r);
+  r.lineStyle({ width: 2 * px, color: col, alpha: 0.65, ...cap }); frame(r);
+  const arm = Math.min(hw, hh) * 0.5;
+  for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+    const x = sx * hw, y = sy * hh;
+    for (const [w, c, al] of [[10 * px, SHADOW, 0.55], [6.5 * px, col, 1], [2 * px, 0xffffff, 0.8]]) {
+      r.lineStyle({ width: w, color: c, alpha: al, ...cap }).moveTo(x, y - sy * arm).lineTo(x, y).lineTo(x - sx * arm, y);
+    }
   }
 
-  // Chevrons: four arrows just outside the ring, pointing in.
-  const size = Math.max(0.3, Math.min(0.42, (40 * px) / unit));
+  // Chevrons: four arrows just off the corners, pointing in.
+  const unit = Math.min(hw, hh);
+  const size = Math.max(0.3, Math.min(0.42, (38 * px) / unit));
+  const off = unit * 0.16;
   m.chevrons.forEach((g, i) => {
-    const a = Math.PI / 4 + i * Math.PI / 2;
+    const [sx, sy] = [[1, 1], [-1, 1], [-1, -1], [1, -1]][i];
+    const a = Math.atan2(sy, sx);
     const pts = chevron(a, 0, size).map(v => v * unit);
     g.clear().lineStyle({ width: 3.5 * px, color: SHADOW, alpha: 0.85, ...cap }).beginFill(col, 1).drawPolygon(pts).endFill();
     g.lineStyle({ width: 1.2 * px, color: 0xffffff, alpha: 0.7, ...cap }).drawPolygon(pts);
-    g.position.set(Math.cos(a) * REACH * unit, Math.sin(a) * REACH * unit);
+    g.position.set(sx * (hw + off), sy * (hh + off));
   });
 }
 
@@ -91,11 +97,11 @@ function place(m, now) {
   const lk = still ? { scale: 1, alpha: 1, burst: null } : lockOn(age);
   box.alpha = lk.alpha;
   box.scale.set(lk.scale);
-  box.rotation = (lk.scale - 1) * 0.9;          // turns into place as it closes in, then stays put
   const b = m.burst; b.clear();
   if (lk.burst != null) {
     const k = lk.burst;
-    b.lineStyle({ width: (9 - 7 * k) * m.px, color: color(), alpha: 0.7 * (1 - k) }).drawCircle(0, 0, m.unit * (1 + 0.55 * k) / lk.scale);
+    const f = (1 + 0.45 * k) / lk.scale;
+    b.lineStyle({ width: (8 - 6 * k) * m.px, color: color(), alpha: 0.7 * (1 - k) }).drawRoundedRect(-m.hw * f, -m.hh * f, m.hw * 2 * f, m.hh * 2 * f, m.rad);
   }
   return true;
 }

@@ -2,7 +2,7 @@
 // midi keeps the logic (which targets are valid, the max count, range/cover checks, what
 // happens on Roll); this session hides midi's window and drives it through its own
 // Roll / Cancel buttons, while drawing the card, the range floor and the cursor reticle.
-import { DIAGONALS, cellsBeyond, cellDistance, rangeBand, rangeOutline, rangeToCells } from "./floor.mjs";
+import { DIAGONALS, cellsBeyond, cellDistance, rangeBand, rangeOutline, rangeTiles, rangeToCells } from "./floor.mjs";
 import { Reticle, COLORS } from "./reticle.mjs";
 import { TargetCard, formatRange } from "./card.mjs";
 import { casterToken, foreignAimActive, isTypingElement, releaseTypingFocus, setting, t } from "./util.mjs";
@@ -264,6 +264,7 @@ export class LateTargetingSession {
     this.floorDrawn = true;
     if (!setting("showFloor") || !this.range || !this.caster) return;
     const grid = canvas.grid, { normal, long } = this.range;
+    if (setting("floorStyle") !== "outline" && grid.isSquare && this.drawTiles(hl, normal, long)) return;
     const bands = [];
     if (long > normal) bands.push({ range: long, color: COLORS.dis, fill: 0.08, line: 0.8 });
     bands.push({ range: normal, color: COLORS.normal, fill: 0.13, line: 0.9 });
@@ -277,6 +278,38 @@ export class LateTargetingSession {
       hl.lineStyle(lw, b.color, b.line);
       if (poly.circle) hl.drawCircle(poly.circle.x, poly.circle.y, poly.circle.r); else hl.drawPolygon(poly.points);
     }
+  }
+
+  /** Square grids: one rounded tile per cell in range (normal cyan, long amber). False → use the outline. */
+  drawTiles(hl, normal, long) {
+    const grid = canvas.grid, diag = grid.diagonals ?? DIAGONALS.EQUIDISTANT;
+    const n = rangeToCells(normal, grid.distance), l = long > normal ? rangeToCells(long, grid.distance) : 0;
+    const r = canvas.dimensions?.sceneRect;
+    let clip = null;
+    if (r) {
+      const a = grid.getOffset({ x: r.x + 1, y: r.y + 1 }), b = grid.getOffset({ x: r.x + r.width - 1, y: r.y + r.height - 1 });
+      clip = { c0: a.j, r0: a.i, c1: b.j, r1: b.i };
+    }
+    const tiles = rangeTiles(this.tokenBox(), n, l, diag, clip);
+    if (!tiles) return false;
+    const s = grid.size, inset = s * 0.07, size = s - inset * 2, round = s * 0.12, lw = Math.max(1.5, s / 45);
+    const look = { normal: [COLORS.normal, 0.09, 0.4], long: [COLORS.dis, 0.04, 0.22] };
+    for (const band of ["long", "normal"]) {
+      const [color, fill, line] = look[band];
+      hl.lineStyle(lw, color, line).beginFill(color, fill);
+      for (const t of tiles) {
+        if (t.band !== band) continue;
+        const p = grid.getTopLeftPoint({ i: t.row, j: t.col });
+        hl.drawRoundedRect(p.x + inset, p.y + inset, size, size, round);
+      }
+      hl.endFill();
+    }
+    // A crisp edge around each band, so where the range ends reads at a glance.
+    for (const [range, color] of [[long > normal ? long : 0, COLORS.dis], [normal, COLORS.normal]]) {
+      const poly = range > 0 ? this.floorPolygon(range) : null;
+      if (poly?.points) hl.lineStyle(Math.max(2, s / 30), color, 0.85).drawPolygon(poly.points);
+    }
+    return true;
   }
 
   tokenBox() {
