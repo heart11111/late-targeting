@@ -30,7 +30,7 @@
       },
       "ShowAimLine": {
         "Name": "Show aim line",
-        "Hint": "While choosing targets, draw a curved aim line from the caster to the cursor or hovered token, and faint arcs to targets already chosen. The aim line takes the range colour (cyan, amber, red). Only you see it."
+        "Hint": "While choosing targets, draw a straight aim line from the caster to the cursor, and faint lines to targets already chosen. The line glows in the range colour (cyan, amber, red). Only you see it."
       }
     },
     "Card": {

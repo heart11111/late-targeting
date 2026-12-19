@@ -83,7 +83,7 @@ export class Reticle {
     const color = deny ? bandColor : RS.color ?? bandColor;
     const lineColor = deny ? bandColor : LS.color ?? bandColor;
 
-    // Aim lines from the caster: faint arcs to chosen targets, a brighter arc with an arrowhead to what is aimed at now.
+    // Aim lines from the caster: faint lines to chosen targets and a brighter one to what is aimed at now.
     const from = origin?.center && !origin.destroyed ? origin : null;
     if (from && LS.shape !== "none") {
       const faint = { ...LS, arrow: false, width: Math.max(1, LS.width * 0.6) };

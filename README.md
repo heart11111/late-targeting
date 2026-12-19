@@ -11,15 +11,32 @@ In Foundry: **Add-on Modules → Install Module**, paste this manifest URL and i
 https://github.com/heart11111/late-targeting/releases/latest/download/module.json
 ```
 
+## Tested with
+Late Targeting needs only dnd5e and midi-qol. These are the versions it was checked on, including next to Cauldron of Plentiful Resources (CPR) and Coven's Automation Toolkit (CAT).
+
+| | Foundry 14 | Foundry 13 |
+|---|---|---|
+| Foundry | 14.371 | 13.351 |
+| dnd5e system | 6.1.1 | 5.3.3 |
+| midi-qol | 14.7.0 | 13.0.74 |
+| Dynamic Active Effects (DAE) | 14.6.10 | 13.0.34 |
+| libWrapper | 1.13.5.1 | 1.13.5.1 |
+| socketlib | 1.1.4 | 1.1.4 |
+| Cauldron of Plentiful Resources (CPR) | 2.1.8 | 1.5.55 |
+| Coven's Automation Toolkit (CAT) | 0.1.10 | — (CPR 1.x doesn't use it) |
+| Times Up | 13.1.9 | 13.1.9 |
+
+midi-qol needs DAE, libWrapper and socketlib. CPR 2 needs CAT; CPR 1 needs Times Up.
+
 ## What it does
 - **Late targeting for the uses a person starts.** midi-qol renamed its old "Late Targeting" to *Target Confirmation* in 11.2.2.
-  When a player uses an activity from the character sheet, an action bar or a hotbar macro, this module asks midi to confirm targets for that one use (world setting *레이트 타게팅 강제*: always / only with no targets / off).
+  When a player uses an activity from the character sheet, an action bar or a hotbar macro, this module asks midi to confirm targets for that one use (world setting *Force late targeting*: always / only when nothing is targeted / off).
   midi's own Target Confirmation setting is left alone. Version 0.2.5 and older wrote it to "always" on every client; 0.3.0 hands that value back once per client, and only if it is still exactly what the old version wrote.
 - **Card-style targeting.** midi's confirmation window is hidden and replaced with:
   - a card above the hotbar showing the item art, its name, its range, the chosen targets and a count (e.g. 2 / 3);
   - the range drawn on the floor (normal range cyan, long range amber), following the scene's diagonal rule;
   - a reticle at the cursor with the distance, and the name, distance and range state of the hovered token (long range: disadvantage / out of range / not a valid target).
-  - an aim beam from the caster that stays on the cursor: a plain straight line that swells and brightens toward the cursor, with a soft glow in the range colour, and faint lines to targets already chosen (client setting *조준선 표시*). It is local drawing only and ends with the targeting, before any roll or animation starts.
+  - an aim beam from the caster that stays on the cursor: a plain straight line that swells and brightens toward the cursor, with a soft glow in the range colour, and faint lines to targets already chosen (client setting *Show aim line*). It is local drawing only and ends with the targeting, before any roll or animation starts.
 - **Click to target.** Click a token to target it and click again to remove it. Multi-target abilities keep adding targets up to their limit. Enter confirms, Esc cancels.
   A single-target ability, and any attack with no target count, rolls as soon as you click.
   Range is only shown, never enforced: an out-of-range click goes to midi like any other, and midi's own range setting decides.
