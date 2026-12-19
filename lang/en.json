@@ -34,8 +34,8 @@
       },
       "TargetMarker": {
         "Name": "Target marker",
-        "Hint": "How the tokens you target are marked: a ring with four arrows that locks on when you target and keeps turning (Animated), the same mark without motion (Still), or Foundry's own corner arrows (Off). Works for every way of targeting, not only this module's card. Only you see it; other players still see their own marks.",
-        "Animated": "Animated",
+        "Hint": "How the tokens you target are marked: a ring with four arrows pointing in. Lock-on: it closes in for a moment when you target, then holds still. Still: it just appears. Off: Foundry's own corner arrows. Works for every way of targeting, not only this module's card. Only you see it; other players still see their own marks.",
+        "Animated": "Lock-on",
         "Still": "Still",
         "Off": "Off (Foundry arrows)"
       },

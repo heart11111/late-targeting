@@ -41,13 +41,13 @@ midi-qol needs DAE, libWrapper and socketlib. CPR 2 needs CAT; CPR 1 needs Times
   A single-target ability, and any attack with no target count, rolls as soon as you click.
 - **Areas stay as they are.** An ability that places a template (sphere, cone, line, ...) is left to midi: placing the template after use already picks the targets. If midi's own Target Confirmation setting asks to review an area, the card shows that review.
   Range is only shown, never enforced: an out-of-range click goes to midi like any other, and midi's own range setting decides.
-- **A clearer target marker.** Every token you target gets a glowing ring with four arrows pointing in. It snaps in when you target and keeps slowly turning. It replaces Foundry's small corner arrows on your screen. This works for every way of targeting (the T key, a double right-click, macros, this module's card), not only Late Targeting. Other players' target pips are left as they are.
-  Client settings: *Target marker* (animated / still / off for Foundry's arrows) and *Target marker colour*. With the system's reduced-motion setting on, the marker stays still.
+- **A clearer target marker.** Every token you target gets a glowing ring with four arrows pointing in. It closes in for a moment when you target, then holds still. It replaces Foundry's small corner arrows on your screen. This works for every way of targeting (the T key, a double right-click, macros, this module's card), not only Late Targeting. Other players' target pips are left as they are.
+  Client settings: *Target marker* (lock-on / still / off for Foundry's arrows) and *Target marker colour*. With the system's reduced-motion setting on, the marker stays still.
 
 ## Design rules
 - midi keeps all the logic: valid targets, the maximum count, range and cover checks, and what Roll does. The card presses midi's own Roll and Cancel buttons.
 - All drawing is local. There are no sockets, no broadcast animations and no document writes. The only network traffic is choosing a target, which is Foundry's normal target sync.
-- It stays light. The floor is drawn once as one or two polygons. The reticle redraws only when something changes (about 0.04 ms per draw). The card animates only opacity and transform. The target marker's shapes are drawn once per token; each frame only turns and moves them, and it stops ticking when the marker is still. It is code-drawn: no image or video files.
+- It stays light. The floor is drawn once as one or two polygons. The reticle redraws only when something changes (about 0.04 ms per draw). The card animates only opacity and transform. The target marker's shapes are drawn once per token, and it only ticks for the short lock-on. It is code-drawn: no image or video files.
 - It doesn't depend on any one automation module. The rule is about who started a use, not which module:
   - a person's use carries the input event that started it (`activity.use({ event })`); only that use gets `workflowOptions.targetConfirmation: "always"`;
   - a use that code starts (extra attacks, reactions, follow-ups and automation macros) names its targets, sets its own `targetConfirmation`, has no event, or re-sends an event another use already claimed. It goes to midi untouched, as if this module were not installed;

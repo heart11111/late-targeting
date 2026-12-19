@@ -1,11 +1,12 @@
-// Target markers: a clear, animated mark on every token this user targets, in place of Foundry's small
+// Target markers: a clear mark on every token this user targets, in place of Foundry's small
 // corner arrows (other users' target pips stay). Drawn by code on this screen only: no image or video
 // files, no sockets, no document writes.
 // Each mark is a child of its token, so it follows movement and hides with the token. Shapes are built
-// once (and again only when the token's size or the zoom changes a lot); each frame only moves them.
-// The ticker runs only while a mark is animating.
+// once (and again only when the token's size or the zoom changes a lot).
+// It moves only for a moment when the token is targeted (it closes in and settles), then holds still:
+// the ticker runs only during that lock-on.
 import { setting } from "./util.mjs";
-import { INTRO, chevron, chevronReach, dashes, lockOn, ringAngle } from "./marker-shape.mjs";
+import { INTRO, REACH, chevron, dashes, lockOn } from "./marker-shape.mjs";
 import { parseColor } from "./style.mjs";
 
 const DEFAULT_COLOR = 0xff3b3b;
@@ -31,9 +32,8 @@ function build(token) {
   const burst = box.addChild(new PIXI.Graphics());
   const glow = box.addChild(new PIXI.Graphics());
   const ring = box.addChild(new PIXI.Graphics());
-  const ticks = box.addChild(new PIXI.Graphics());
   const chevrons = [0, 1, 2, 3].map(() => box.addChild(new PIXI.Graphics()));
-  const m = { token, box, burst, glow, ring, ticks, chevrons, born: performance.now(), key: "" };
+  const m = { token, box, burst, glow, ring, chevrons, born: performance.now(), key: "" };
   token.addChild(box);
   shape(m);
   return m;
@@ -54,7 +54,7 @@ function shape(m) {
   gl.lineStyle(0).beginFill(col, 0.12).drawCircle(0, 0, unit).endFill();
   for (const [w, al] of [[20, 0.12], [12, 0.2], [7, 0.3]]) gl.lineStyle({ width: w * px, color: col, alpha: al }).drawCircle(0, 0, unit);
 
-  // Ring: dark under-stroke, faint full circle, then thick turning dashes with a white core.
+  // Ring: dark under-stroke, faint full circle, then thick dashes with a white core.
   const r = m.ring; r.clear();
   r.lineStyle({ width: 10 * px, color: SHADOW, alpha: 0.4, ...cap }).drawCircle(0, 0, unit);
   r.lineStyle({ width: 2.5 * px, color: col, alpha: 0.7, ...cap }).drawCircle(0, 0, unit);
@@ -65,27 +65,18 @@ function shape(m) {
     r.lineStyle({ width: 2 * px, color: 0xffffff, alpha: 0.8, ...cap }).moveTo(sx, sy).arc(0, 0, unit, s0, e);
   }
 
-  // Inner ticks, turning the other way.
-  const ti = m.ticks; ti.clear();
-  const ri = unit * 0.82;
-  for (const [s0, e] of dashes(4, 0.16)) {
-    ti.lineStyle({ width: 6.5 * px, color: SHADOW, alpha: 0.5, ...cap }).moveTo(Math.cos(s0) * ri, Math.sin(s0) * ri).arc(0, 0, ri, s0, e);
-    ti.lineStyle({ width: 4 * px, color: col, alpha: 0.95, ...cap }).moveTo(Math.cos(s0) * ri, Math.sin(s0) * ri).arc(0, 0, ri, s0, e);
-  }
-
-  // Chevrons: drawn with the tip at (0,0), pointing in; placed and pushed in and out each frame.
+  // Chevrons: four arrows just outside the ring, pointing in.
   const size = Math.max(0.3, Math.min(0.42, (40 * px) / unit));
   m.chevrons.forEach((g, i) => {
     const a = Math.PI / 4 + i * Math.PI / 2;
     const pts = chevron(a, 0, size).map(v => v * unit);
     g.clear().lineStyle({ width: 3.5 * px, color: SHADOW, alpha: 0.85, ...cap }).beginFill(col, 1).drawPolygon(pts).endFill();
     g.lineStyle({ width: 1.2 * px, color: 0xffffff, alpha: 0.7, ...cap }).drawPolygon(pts);
-    g.angleRad = a;
+    g.position.set(Math.cos(a) * REACH * unit, Math.sin(a) * REACH * unit);
   });
-
 }
 
-/* ---------------- each frame ---------------- */
+/* ---------------- lock-on ---------------- */
 
 function place(m, now) {
   const { token, box } = m;
@@ -98,14 +89,9 @@ function place(m, now) {
   const still = mode() === "still";
   const age = (now - m.born) / 1000;
   const lk = still ? { scale: 1, alpha: 1, burst: null } : lockOn(age);
-  const time = still ? 0 : now / 1000;
   box.alpha = lk.alpha;
   box.scale.set(lk.scale);
-  m.ring.rotation = ringAngle(time);
-  m.ticks.rotation = -ringAngle(time) * 1.6;
-  m.glow.alpha = still ? 1 : 0.75 + 0.25 * Math.sin((time / 1.6) * Math.PI * 2);
-  const reach = chevronReach(time) * m.unit;
-  for (const g of m.chevrons) g.position.set(Math.cos(g.angleRad) * reach, Math.sin(g.angleRad) * reach);
+  box.rotation = (lk.scale - 1) * 0.9;          // turns into place as it closes in, then stays put
   const b = m.burst; b.clear();
   if (lk.burst != null) {
     const k = lk.burst;
@@ -117,8 +103,7 @@ function place(m, now) {
 function tick() {
   const now = performance.now();
   for (const [id, m] of marks) if (!place(m, now)) drop(id);
-  const animating = mode() === "animated" || [...marks.values()].some(m => now - m.born < INTRO * 1600);
-  if (!marks.size || !animating) stop();
+  if (![...marks.values()].some(m => now - m.born < INTRO * 1700)) stop();
 }
 function start() { if (!ticking && canvas?.app?.ticker) { ticking = true; canvas.app.ticker.add(tick); } }
 function stop() { if (ticking) { ticking = false; canvas.app?.ticker?.remove(tick); } }

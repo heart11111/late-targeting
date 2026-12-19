@@ -3,10 +3,8 @@
 
 /** How long the lock-on takes when a token becomes a target, in seconds. */
 export const INTRO = 0.32;
-/** One breath of the chevrons, in seconds. */
-export const PULSE = 1.6;
-/** Ring turn speed, in degrees per second. */
-export const SPIN = 38;
+/** Where the arrows sit, in ring radii from the centre. */
+export const REACH = 1.24;
 
 const clamp01 = v => Math.min(1, Math.max(0, v));
 const easeOutBack = t => { const c = 1.6; const u = t - 1; return 1 + (c + 1) * u * u * u + c * u * u; };
@@ -22,17 +20,6 @@ export function lockOn(age) {
   const alpha = clamp01(age / (INTRO * 0.6));
   const b = age / (INTRO * 1.6);
   return { scale, alpha, burst: b < 1 ? b : null, done: t >= 1 && b >= 1 };
-}
-
-/** Chevron distance from the centre, in radii: breathes between `near` and `far`. */
-export function chevronReach(time, near = 1.22, far = 1.36) {
-  const k = 0.5 - 0.5 * Math.cos((time / PULSE) * Math.PI * 2);
-  return near + (far - near) * k;
-}
-
-/** Ring rotation in radians at `time` seconds. */
-export function ringAngle(time, spin = SPIN) {
-  return ((time * spin) % 360) * Math.PI / 180;
 }
 
 /**
