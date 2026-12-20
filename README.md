@@ -2,6 +2,10 @@
 
 Use the ability first, then choose targets.
 
+![Late Targeting in play](docs/demo.gif)
+
+*Hand Crossbow: use it, aim, click a creature to lock on and roll. Magic Missile: click to pick, click again to drop, then Confirm.*
+
 Requires: Foundry 13–14, the dnd5e system (5–6) and midi-qol (13–14).
 
 ## Install
