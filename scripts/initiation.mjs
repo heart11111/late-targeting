@@ -28,8 +28,16 @@ export function choosesTargets(activity) {
   return true;
 }
 
-/** Range "self" (most potions in the 2024 rules): the user is the one it is for. */
-export function selfRange(activity) { return activity?.range?.units === "self"; }
+/** Range "self" (most potions in the 2024 rules): the user is the one it is for. Smites are the exception, see harms. */
+export function selfRange(activity) { return activity?.range?.units === "self" && !harms(activity); }
+
+/** Attacks, saves and damage: range "self" there (smites) means the creature you just hit, so the player picks it. */
+export function harms(activity) {
+  if (activity?.type === "attack" || activity?.type === "save") return true;
+  if (activity?.type !== "damage") return false;
+  const types = (activity.damage?.parts ?? []).flatMap(p => [...(p.types ?? [])]);
+  return !types.length || types.some(t => t !== "healing" && t !== "temphp");
+}
 
 /** An area the player places after use (sphere, cone, line...): that placement is the late targeting. */
 export function placesTemplate(activity) {
