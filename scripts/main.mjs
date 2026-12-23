@@ -4,7 +4,7 @@
 // 3. Marks every token this user targets with an animated lock-on (marker.mjs), any time, not only here.
 //    midi still decides everything (valid targets, max count, range, what Roll does).
 // Everything drawn here is local to each screen: no sockets, no broadcast animations, no document writes.
-import { MODULE_ID, casterToken, setting, t } from "./util.mjs";
+import { MODULE_ID, casterToken, rememberSettings, setting, t } from "./util.mjs";
 import { LateTargetingSession } from "./session.mjs";
 import { choosesTargets, claim, personEvent, selfTargets, shouldAsk } from "./initiation.mjs";
 import { onMarkerSettingChange, registerMarkerHooks, syncMarkers } from "./marker.mjs";
@@ -14,13 +14,25 @@ let active = null;
 /** Read-only handle for macros and tests: the targeting session on screen, if any. */
 globalThis.LateTargeting = { get session() { return active; }, shouldAsk, choosesTargets };
 
+/**
+ * One card at a time: a new use cancels the one still waiting for targets. Two at once would share the
+ * same clicks and keys, and the older one, hidden behind the new card, would be the one to roll.
+ */
+function dismissEarlier(app = null) {
+  const s = active;
+  if (!s || s.ended || s.app === app) return undefined;
+  return s.dismiss();
+}
+
 Hooks.once("init", () => registerSettings());
 registerMarkerHooks();
 
 /** Exported so a test harness can load the module into an already-running client. */
 export function registerSettings() {
   if (game.settings.settings.has(`${MODULE_ID}.forceMode`)) return;
-  game.settings.register(MODULE_ID, "forceMode", {
+  // Every change, here or from the GM, forgets the remembered values first.
+  const register = (key, data) => game.settings.register(MODULE_ID, key, { ...data, onChange: v => { rememberSettings(); data.onChange?.(v); } });
+  register("forceMode", {
     name: "LATETARGETING.Settings.ForceMode.Name", hint: "LATETARGETING.Settings.ForceMode.Hint",
     scope: "world", config: true, type: String, default: "always",
     choices: {
@@ -29,36 +41,40 @@ export function registerSettings() {
       off: "LATETARGETING.Settings.ForceMode.Off",
     },
   });
-  game.settings.register(MODULE_ID, "takeover", {
+  register("takeover", {
     name: "LATETARGETING.Settings.Takeover.Name", hint: "LATETARGETING.Settings.Takeover.Hint",
     scope: "world", config: true, type: Boolean, default: true,
   });
-  game.settings.register(MODULE_ID, "autoConfirmSingle", {
+  register("autoConfirmSingle", {
     name: "LATETARGETING.Settings.AutoConfirm.Name", hint: "LATETARGETING.Settings.AutoConfirm.Hint",
     scope: "world", config: true, type: Boolean, default: true,
   });
-  game.settings.register(MODULE_ID, "attackSingleTarget", {
+  register("attackSingleTarget", {
     name: "LATETARGETING.Settings.AttackSingle.Name", hint: "LATETARGETING.Settings.AttackSingle.Hint",
     scope: "world", config: true, type: Boolean, default: true,
   });
-  game.settings.register(MODULE_ID, "showFloor", {
+  register("showFloor", {
     name: "LATETARGETING.Settings.ShowFloor.Name", hint: "LATETARGETING.Settings.ShowFloor.Hint",
     scope: "client", config: true, type: Boolean, default: true,
   });
-  game.settings.register(MODULE_ID, "floorStyle", {
+  register("floorStyle", {
     name: "LATETARGETING.Settings.FloorStyle.Name", hint: "LATETARGETING.Settings.FloorStyle.Hint",
     scope: "client", config: true, type: String, default: "tiles",
     choices: { tiles: "LATETARGETING.Settings.FloorStyle.Tiles", outline: "LATETARGETING.Settings.FloorStyle.Outline" },
   });
-  game.settings.register(MODULE_ID, "showDistance", {
+  register("showSides", {
+    name: "LATETARGETING.Settings.ShowSides.Name", hint: "LATETARGETING.Settings.ShowSides.Hint",
+    scope: "client", config: true, type: Boolean, default: true,
+  });
+  register("showDistance", {
     name: "LATETARGETING.Settings.ShowDistance.Name", hint: "LATETARGETING.Settings.ShowDistance.Hint",
     scope: "client", config: true, type: Boolean, default: true,
   });
-  game.settings.register(MODULE_ID, "showAimLine", {
+  register("showAimLine", {
     name: "LATETARGETING.Settings.ShowAimLine.Name", hint: "LATETARGETING.Settings.ShowAimLine.Hint",
     scope: "client", config: true, type: Boolean, default: true,
   });
-  game.settings.register(MODULE_ID, "targetMarker", {
+  register("targetMarker", {
     name: "LATETARGETING.Settings.TargetMarker.Name", hint: "LATETARGETING.Settings.TargetMarker.Hint",
     scope: "client", config: true, type: String, default: "animated",
     choices: {
@@ -68,11 +84,12 @@ export function registerSettings() {
     },
     onChange: () => onMarkerSettingChange(),
   });
-  game.settings.register(MODULE_ID, "targetMarkerColor", {
+  register("targetMarkerColor", {
     name: "LATETARGETING.Settings.TargetMarkerColor.Name", hint: "LATETARGETING.Settings.TargetMarkerColor.Hint",
     scope: "client", config: true, type: String, default: "#3a8dff",
     onChange: () => onMarkerSettingChange(),
   });
+  rememberSettings();
 }
 
 // Up to 0.2.5 this module wrote midi's (client-scope) Target Confirmation setting to "always" on every
@@ -109,19 +126,24 @@ Hooks.on("midi-qol.preTargeting", (data) => {
   const mode = setting("forceMode");
   const ask = shouldAsk({ activity, usage, mode, targetCount: game.user?.targets?.size ?? 0 });
   const self = !ask && selfTargets({ activity, usage, mode });
+  // Anything else the player presses drops the card still waiting, whether or not it needs a card itself
+  // (areas, potions). Code that asks midi for its window by name takes turns too; other code leaves it.
+  const next = personEvent(ev) || (usage.midiOptions?.workflowOptions?.targetConfirmation === "always" && choosesTargets(activity));
   if (personEvent(ev) && choosesTargets(activity)) claim(ev);
   if (self) {
     const me = casterToken(activity.actor) ?? data.token?.object ?? data.token;
     if (me?.id) { usage.midiOptions ??= {}; usage.midiOptions.targetsToUse = new Set([me]); }
-    return;
+    return dismissEarlier();
   }
-  if (!ask) return;
+  if (!ask) return next ? dismissEarlier() : undefined;
   usage.midiOptions ??= {};
   usage.midiOptions.workflowOptions ??= {};
   usage.midiOptions.workflowOptions.targetConfirmation = "always";
   // midi copied the options into the workflow before this hook; activities whose target count scales
   // with the slot confirm later, from that copy.
   if (usage.workflow?.workflowOptions) usage.workflow.workflowOptions.targetConfirmation = "always";
+  // midi waits for this hook, so the earlier window is gone before the new one (same element id) opens.
+  return dismissEarlier();
 });
 
 // midi's dialog class registers as "TargetConfirmationDialog", so ApplicationV2 fires these hooks.
@@ -129,6 +151,7 @@ Hooks.on("renderTargetConfirmationDialog", (app, element) => {
   if (!setting("takeover")) return;
   let session = sessions.get(app);
   if (session) { element?.classList?.add("lt-midi-hidden"); session.syncTargets(); return; }
+  dismissEarlier(app);                                 // windows midi opens without asking us first
   try {
     session = new LateTargetingSession(app);
     session.start();
@@ -150,10 +173,6 @@ Hooks.on("closeTargetConfirmationDialog", (app) => {
   sessions.delete(app);
 });
 
-// Scene change mid-targeting: midi's dialog stays, our canvas drawings must not dangle.
-Hooks.on("canvasTearDown", () => {
-  for (const app of foundry.applications.instances?.values?.() ?? []) {
-    const s = sessions.get(app);
-    if (s) { s.reticle?.destroy(); s.reticle = null; }
-  }
-});
+// Scene change mid-targeting: midi's dialog and our card stay, the drawings move to the new scene.
+Hooks.on("canvasTearDown", () => active?.suspend());
+Hooks.on("canvasReady", () => active?.resume());

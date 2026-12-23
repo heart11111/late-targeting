@@ -8,6 +8,19 @@ import { markersOn } from "./marker.mjs";
 export const COLORS = Object.freeze({
   normal: 0x5fd4ff, dis: 0xffb347, fail: 0xff5a5a, deny: 0x8a8494, chosen: 0x9dffb0,
 });
+const INK = 0x05080d;                                   // the dark edge that keeps everything readable on bright maps
+const SHIELD = Object.freeze({ half: [0.5, 0xffd27a], threeQuarters: [0.75, 0xff9a3c], total: [1, 0xff5a5a] });
+
+/** White, clear at the left and solid at the right: lets one polygon fade along its length without seams. */
+let fadeTexture = null;
+function fade() {
+  if (fadeTexture?.baseTexture && !fadeTexture.baseTexture.destroyed) return fadeTexture;
+  const c = document.createElement("canvas"); c.width = 128; c.height = 4;
+  const x = c.getContext("2d"), grad = x.createLinearGradient(0, 0, 128, 0);
+  grad.addColorStop(0, "rgba(255,255,255,0.12)"); grad.addColorStop(0.6, "rgba(255,255,255,0.75)"); grad.addColorStop(0.9, "rgba(255,255,255,1)"); grad.addColorStop(1, "rgba(255,255,255,1)");
+  x.fillStyle = grad; x.fillRect(0, 0, 128, 4);
+  return fadeTexture = PIXI.Texture.from(c);
+}
 
 export class Reticle {
   constructor() {
@@ -23,7 +36,7 @@ export class Reticle {
     this.label.resolution = Math.max(1, window.devicePixelRatio || 1);
     root.addChild(this.gfx, this.label);
     (canvas.controls ?? canvas.interface ?? canvas.stage).addChild(root);
-    this.state = { point: null, token: null, band: "normal", text: "", deny: false, chosen: [], origin: null };
+    this.state = { point: null, token: null, band: "normal", text: "", deny: false, chosen: [], origin: null, cover: null };
     this.lockAt = 0;
     this.style = normalizeStyle(null);
     this.sprite = null;
@@ -40,7 +53,7 @@ export class Reticle {
     if (src) {
       const load = foundry.canvas?.loadTexture ?? globalThis.loadTexture;
       Promise.resolve(load?.(src)).then(tex => {
-        if (!tex || !this.alive || this.root.destroyed || this.style.reticle.img !== src) return;
+        if (!tex || !this.alive || this.root.destroyed || this.sprite || this.style.reticle.img !== src) return;
         const video = tex.baseTexture?.resource?.source;
         if (video instanceof HTMLVideoElement) { video.loop = true; video.muted = true; video.play?.().catch(() => {}); }
         this.sprite = new PIXI.Sprite(tex); this.sprite.anchor.set(0.5); this.sprite.eventMode = "none";
@@ -72,7 +85,8 @@ export class Reticle {
   }
 
   draw() {
-    const { point, token, band, text, deny, chosen, origin } = this.state;
+    const { point, token, text, deny, chosen, origin, cover } = this.state;
+    const band = cover?.level === "total" ? "fail" : this.state.band;
     const g = this.gfx; g.clear();
     const px = 1 / (canvas.stage.scale.x || 1);           // constant on-screen thickness
     const now = performance.now();
@@ -94,9 +108,10 @@ export class Reticle {
         else this.#link(g, from, tk.center, Reticle.#radius(tk), LS.color ?? COLORS.chosen, 0.5, faint, px);
       }
       if (LS.shape === "beam") {
-        // The beam stays on the cursor, over a token too; the brackets show what it locks onto.
+        // The beam stays on the cursor, over a token too; the brackets show what it locks onto. Over empty
+        // space its tip touches the ring around the cursor.
         const end = point ?? (token && token !== from ? token.center : null);
-        if (end && !(token === from && !point)) this.#beam(g, from, end, point ? 0 : Reticle.#radius(token) + 6 * px, lineColor, 0.95, LS, px);
+        if (end && !(token === from && !point)) this.#beam(g, from, end, !point ? Reticle.#radius(token) + 6 * px : token || RS.shape === "none" ? 0 : (RS.size + 3) * px, lineColor, 1, LS, px);
       }
       else if (token && token !== from) this.#link(g, from, token.center, Reticle.#radius(token) + 6 * px, lineColor, 0.95, LS, px);
       else if (!token && point) this.#link(g, from, point, (RS.size + 4) * px, lineColor, 0.8, { ...LS, width: LS.width * 0.92 }, px);
@@ -133,7 +148,9 @@ export class Reticle {
     if (at) {
       this.label.scale.set(px);
       this.label.style.fill = color;
-      if (at.side) this.label.position.set(at.x + 14 * px, at.y - (this.label.height / 2));
+      const shield = cover && at.side ? 22 * px : 0;
+      if (shield) this.#shield(g, at.x + 14 * px, at.y - 9 * px, cover.level, px);
+      if (at.side) this.label.position.set(at.x + 14 * px + shield, at.y - (this.label.height / 2));
       else this.label.position.set(at.x + 18 * px, at.y - 30 * px);
     }
     return (token && k < 1) || (!!RS.spin && !!point && !token);
@@ -210,41 +227,55 @@ export class Reticle {
   }
 
   /**
-   * Plain straight line from the caster's edge to `to`: a faint shadow for bright maps, a layered glow
-   * in the range colour and a white core that swells and brightens toward the end. Nothing moves, so
-   * it redraws only with the pointer.
+   * Aim line from the caster's edge to `to`: a slim blade that starts as a hair and widens into a notched
+   * arrowhead, dead straight, with a dark edge and a light spine.
+   * Each layer is one polygon, so nothing overlaps itself. Nothing moves: it redraws only with the pointer.
    */
   #beam(g, from, to, endGap, color, alpha, LS, px) {
-    const a = from.center, dx = to.x - a.x, dy = to.y - a.y, len = Math.hypot(dx, dy);
-    const r0 = Reticle.#radius(from);
+    const a = from.center, dx = to.x - a.x, dy = to.y - a.y, len = Math.hypot(dx, dy), r0 = Reticle.#radius(from);
     const span = len - r0 - endGap;
     if (span < 6 * px) return;
-    const ux = dx / len, uy = dy / len;
-    const sx = a.x + ux * r0, sy = a.y + uy * r0;
-    const P = d => ({ x: sx + ux * d, y: sy + uy * d });
-    const end = P(span), w = LS.width * px;
-    const cap = { cap: PIXI.LINE_CAP?.ROUND ?? "round", join: PIXI.LINE_JOIN?.ROUND ?? "round" };
-    const core = LS.color ?? 0xffffff;
-    const seg = (d0, d1, width, col, al) => {
-      if (d1 <= d0 || al <= 0.005) return;
-      const p0 = P(d0), p1 = P(d1);
-      g.lineStyle({ width, color: col, alpha: al, ...cap }).moveTo(p0.x, p0.y).lineTo(p1.x, p1.y);
+    const ux = dx / len, uy = dy / len, at = t => [a.x + dx * t, a.y + dy * t];
+    const w = LS.width * px, k = Math.min(1, span / (60 * px));                      // a short line gets a smaller head
+    const L = LS.arrow ? w * 9 * k : 0, W = w * 3.8 * k, t0 = r0 / len, t1 = 1 - endGap / len, tb = t1 - (L * 0.72) / len;
+    const matrix = new PIXI.Matrix().scale(len / 126, 1).rotate(Math.atan2(dy, dx)).translate(a.x, a.y);
+    const blade = (w0, w1, col, al) => {
+      const M = LS.dash ? 12 : 1;
+      g.lineStyle(0).beginTextureFill({ texture: fade(), color: col, alpha: al, matrix });
+      for (let m = 0; m < M; m++) {
+        const s0 = m / M, s1 = LS.dash ? (m + 0.62) / M : 1, h0 = (w0 + (w1 - w0) * s0) / 2, h1 = (w0 + (w1 - w0) * s1) / 2;
+        const [x0, y0] = at(t0 + (tb - t0) * s0), [x1, y1] = at(t0 + (tb - t0) * s1);
+        g.drawPolygon([x0 - uy * h0, y0 + ux * h0, x1 - uy * h1, y1 + ux * h1, x1 + uy * h1, y1 - ux * h1, x0 + uy * h0, y0 - ux * h0]);
+      }
+      g.endFill();
     };
-    // Tapered in steps: thin and faint at the caster, full at the end.
-    const N = 14;
-    const step = (fn) => { for (let i = 1; i <= N; i++) { if (LS.dash && i % 2 === 0) continue; fn((i - 1) / N * span, i / N * span, i / N); } };
-    step((d0, d1, t) => seg(d0, d1, w * (1.2 + 1.2 * t), 0x05070c, alpha * 0.22 * t));
-    if (LS.glow) {
-      step((d0, d1, t) => seg(d0, d1, w * (3.5 + 4 * t), color, alpha * 0.09 * (0.45 + 0.55 * t)));
-      step((d0, d1, t) => seg(d0, d1, w * (1.8 + 1.8 * t), color, alpha * 0.26 * (0.45 + 0.55 * t)));
-    }
-    const ease = t => 0.4 + 0.6 * t * t * (3 - 2 * t);
-    step((d0, d1, t) => seg(d0, d1, w * (0.6 + 0.4 * t), core, alpha * ease(t)));
+    const [ex, ey] = at(t1);
+    const head = (grow, col, al) => {
+      const l = L + grow * 2.6, h = W + grow * 1.4, tip = grow * 1.6, p = (f, s) => [ex + ux * (tip - l * f) - uy * h * s, ey + uy * (tip - l * f) + ux * h * s];
+      g.lineStyle(0).beginFill(col, al).drawPolygon([...p(0, 0), ...p(1, 1), ...p(0.74, 0), ...p(1, -1)]).endFill();
+    };
+    if (LS.glow) blade(w * 2, w * 5.4, color, alpha * 0.16);
+    blade(w * 1.2, w * 3.5, INK, alpha * 0.5);
+    if (L) head(w * 0.7, INK, alpha * 0.6);
+    // Never thinner than a pixel: a level line would otherwise pop in halfway. The fade makes it start as a hair.
+    blade(Math.max(w * 0.6, 1.3 * px), w * 2.2, color, alpha);
+    blade(1.2 * px, Math.max(w * 0.7, 1.2 * px), 0xffffff, alpha * 0.85);
+    if (L) head(0, color, alpha);
+  }
 
-    // Soft anchor at the caster and a small bloom where the beam meets the cursor.
-    g.lineStyle(0).beginFill(core, alpha * 0.35).drawCircle(sx, sy, 2 * px).endFill();
-    g.lineStyle(0).beginFill(color, alpha * 0.18).drawCircle(end.x, end.y, w * 3.2).endFill()
-      .beginFill(core, alpha * 0.9).drawCircle(end.x, end.y, w * 0.9).endFill();
+  /** A small shield that fills up with the cover: half, three quarters, all of it. */
+  #shield(g, x, y, level, px) {
+    const [fill, color] = SHIELD[level] ?? SHIELD.half, W = 8 * px, H = 18 * px;
+    const half = v => (v < 0.45 ? 1 : Math.cos(((v - 0.45) / 0.55) * Math.PI / 2) ** 0.75);
+    const shape = (from, o = 0) => {
+      const l = [], r = [], N = 12;
+      for (let i = 0; i <= N; i++) { const v = from + (1 - from) * (i / N), h = W * half(v) + o, yy = y + H * v + (i === 0 ? -o : i === N ? o : 0); l.push(x + W - h, yy); r.unshift(x + W + h, yy); }
+      return [...l, ...r];
+    };
+    g.lineStyle(0).beginFill(INK, 0.75).drawPolygon(shape(0, 2 * px)).endFill()
+      .beginFill(color, 0.25).drawPolygon(shape(0)).endFill()
+      .beginFill(color, 1).drawPolygon(shape(1 - fill)).endFill()
+      .lineStyle({ width: 1.5 * px, color, alpha: 1, join: PIXI.LINE_JOIN?.ROUND ?? "round" }).drawPolygon(shape(0)).lineStyle(0);
   }
 
   #brackets(g, b, pad, color, alpha, width) {

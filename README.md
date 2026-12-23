@@ -38,11 +38,14 @@ midi-qol needs DAE, libWrapper and socketlib. CPR 2 needs CAT; CPR 1 needs Times
   midi's own Target Confirmation setting is left alone. Version 0.2.5 and older wrote it to "always" on every client; 0.3.0 hands that value back once per client, and only if it is still exactly what the old version wrote.
 - **Card-style targeting.** midi's confirmation window is hidden and replaced with:
   - a card above the hotbar showing the item art, its name, its range, the chosen targets and a count (e.g. 2 / 3);
-  - the range drawn on the floor (normal range cyan, long range amber), following the scene's diagonal rule: on a square grid, a rounded box on every cell in range (client setting *Range floor style*: boxes / outline; very large ranges, hex and gridless scenes use the outline);
-  - a reticle at the cursor with the distance, and the name, distance and range state of the hovered token (long range: disadvantage / out of range / not a valid target).
-  - an aim beam from the caster that stays on the cursor: a plain straight line that swells and brightens toward the cursor, with a soft glow in the range colour, and faint lines to targets already chosen (client setting *Show aim line*). It is local drawing only and ends with the targeting, before any roll or animation starts.
+  - the range drawn on the floor, over the map and under every token (normal range blue, long range amber), following the scene's diagonal rule: a softly filled plate on every square or hex in range (a circle only without a grid), inside the scene (client setting *Range floor style*: cells / outline, a light wash with one line around the range);
+  - a reticle at the cursor with the distance, and the name, distance and range state of the hovered token (long range: disadvantage / out of range / blocked / not a valid target).
+  - friend or foe: the cell under every token you can see is painted by how it stands to the caster (enemy red, ally green, neutral yellow), on the ground and under the token art, with a clear rim that lifts out tokens lost in the map; the hovered token's side is named too (client setting *Paint enemies and allies*). Hidden and out-of-sight tokens are never painted;
+  - the target's cover, when midi's *Calculate Cover* rule is on: a small shield that fills with the cover, and the bonus next to the distance (half +2 / three-quarters +5 / total). It is midi's own number, shown only for uses it counts for (attack rolls and Dexterity saves; total cover always). With the rule off, nothing is shown or measured;
+  - an aim line from the caster that stays on the cursor: a slim, straight blade that starts as a hair and widens into an arrowhead, in the range colour with a dark edge so it reads on any map, and faint lines to targets already chosen (client setting *Show aim line*). It is local drawing only and ends with the targeting, before any roll or animation starts.
 - **Click to target.** Click a token to target it and click again to remove it. Multi-target abilities keep adding targets up to their limit. Enter confirms, Esc cancels.
-  A single-target ability, and any attack with no target count, rolls as soon as you click.
+  A single-target ability, and any attack with no target count, rolls as soon as you click. A target left over from your last attack never needs clicking twice: click the same creature to attack it again, or another one to switch.
+- **One use at a time.** Using something else, whether an attack, an area or a potion, cancels the card still waiting.
 - **Range self uses no card.** A use whose range is *self* (most 2024 potions: drink it yourself) skips the card and targets the user's own token, so a target left over from an earlier attack never gets it. Touch range still asks, since you may hand a potion to someone. Smites are the exception: a range *self* use that attacks, forces a save or deals damage asks for the creature you hit, never yourself.
 - **Areas stay as they are.** An ability that places a template (sphere, cone, line, ...) is left to midi: placing the template after use already picks the targets. If midi's own Target Confirmation setting asks to review an area, the card shows that review.
   Range is only shown, never enforced: an out-of-range click goes to midi like any other, and midi's own range setting decides.
@@ -52,12 +55,12 @@ midi-qol needs DAE, libWrapper and socketlib. CPR 2 needs CAT; CPR 1 needs Times
 ## Design rules
 - midi keeps all the logic: valid targets, the maximum count, range and cover checks, and what Roll does. The card presses midi's own Roll and Cancel buttons.
 - All drawing is local. There are no sockets, no broadcast animations and no document writes. The only network traffic is choosing a target, which is Foundry's normal target sync.
-- It stays light. The floor is drawn once per targeting: boxes only inside the scene and capped in number, or one or two outline polygons. The reticle redraws only when something changes (about 0.04 ms per draw). The card animates only opacity and transform. The target marker is drawn once per token and only redrawn during the short lock-on; its line widths follow the grid, so zooming costs nothing. It is code-drawn: no image or video files.
+- It stays light. The floor is drawn once per targeting, one rectangle per row of cells and only inside the scene, so a very long range costs little more than a short one. The reticle redraws only when something changes (about 0.04 ms per draw). The card animates only opacity and transform. The target marker is drawn once per token and only redrawn during the short lock-on; its line widths follow the grid, so zooming costs nothing. It is code-drawn: no image or video files.
 - It doesn't depend on any one automation module. The rule is about who started a use, not which module:
   - a person's use carries the input event that started it (`activity.use({ event })`); only that use gets `workflowOptions.targetConfirmation: "always"`;
   - a use that code starts (extra attacks, reactions, follow-ups and automation macros) names its targets, sets its own `targetConfirmation`, has no event, or re-sends an event another use already claimed. It goes to midi untouched, as if this module were not installed;
   - whenever midi does show its Target Confirmation window, for whatever reason, the card replaces it.
-  While a template preview is up, or while another module has the `late-targeting-yield` class on `<body>` for its own crosshair, the module stands down.
+  While an area is being placed (a template, or a region on v14), or while another module has the `late-targeting-yield` class on `<body>` for its own crosshair, the module stands down.
 
 ## Hooks for other modules
 Late Targeting itself sends nothing over the network. It fires local hooks on the aiming user's client, so another module can add its own effects or restyle the aim. If Late Targeting is off, these hooks never fire and that module's settings are simply unused.
@@ -81,10 +84,10 @@ Anything you leave out keeps the default. Colours are `"#rrggbb"`; when a colour
   - `img`: an image or webm path drawn instead of the shape
   - `spin`: degrees per second; this is the only option that redraws every frame
 - `line` (the caster→target line):
-  - `shape`: `beam` (default, plain line on the cursor) / `arc` / `straight` / `none`
+  - `shape`: `beam` (default, the tapered arrow on the cursor) / `arc` / `straight` / `none`
   - `color`
   - `width`: px, default 2.2
-  - `dash`, `glow`, `arrow`: booleans (`arrow` is for `arc` / `straight`)
+  - `dash`, `glow`, `arrow`: booleans
   - `curve`: 0–0.5, default 0.16 (`arc` only)
 
 A module can, for example, read a style from a flag on the item or activity being used and copy it into `data.style` in its `lateTargeting.start` listener.

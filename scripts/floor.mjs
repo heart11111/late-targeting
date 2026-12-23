@@ -1,6 +1,6 @@
 // Range floor geometry. Pure functions (no Foundry globals) so they can be unit-tested.
-// The floor is drawn once per session: as rounded boxes, one per cell in range (rangeTiles, kept to the
-// scene and capped), or as one or two outline polygons (rangeOutline), which cost the same for any range.
+// The floor is drawn once per session: as rows of filled cells (rangeRuns, kept to the scene) and one or two
+// outline polygons (rangeOutline). Both grow with the height of the range, not with its area.
 
 /** Foundry CONST.GRID_DIAGONALS values. */
 export const DIAGONALS = Object.freeze({
@@ -84,29 +84,46 @@ export function rangeOutline(box, rangeCells, diagonals) {
 }
 
 /**
- * Every cell within range of a token box, for the tile view: [{col, row, band}] with band "normal"
- * (within `normalCells`) or "long" (beyond it, within `longCells`). The token's own cells are left out.
- * `clip` {c0,r0,c1,r1} keeps only cells inside the scene. Returns null when more than `limit` cells
- * would be drawn, so the caller can fall back to the outline.
+ * The cells in range as horizontal runs, for the tile view: [{row, c0, c1, band}] (inclusive columns) with
+ * band "normal" (within `normalCells`) or "long" (beyond it, within `longCells`). The token's own cells are
+ * left out. `clip` {c0,r0,c1,r1} keeps only cells inside the scene.
  */
-export function rangeTiles(box, normalCells, longCells, diagonals, clip = null, limit = 6000) {
-  const far = Math.max(normalCells, longCells || 0);
-  if (!(far >= 1)) return [];
-  const reach = rowReach(far, diagonals);
-  const out = [];
-  for (let row = box.r0 - far; row <= box.r1 + far; row++) {
-    if (clip && (row < clip.r0 || row > clip.r1)) continue;
-    const dy = Math.max(0, box.r0 - row, row - box.r1), w = reach[dy];
+export function rangeRuns(box, normalCells, longCells, diagonals, clip = null) {
+  const far = Math.max(normalCells, longCells || 0), out = [];
+  if (!(far >= 1)) return out;
+  const near = rowReach(normalCells, diagonals), wide = rowReach(far, diagonals);
+  const push = (row, c0, c1, band) => {
+    if (clip) { c0 = Math.max(c0, clip.c0); c1 = Math.min(c1, clip.c1); }
+    if (c0 <= c1) out.push({ row, c0, c1, band });
+  };
+  const top = Math.max(box.r0 - far, clip?.r0 ?? -Infinity), bottom = Math.min(box.r1 + far, clip?.r1 ?? Infinity);
+  for (let row = top; row <= bottom; row++) {
+    const dy = Math.max(0, box.r0 - row, row - box.r1), n = near[dy] ?? -1, w = wide[dy];
     if (w < 0) continue;
-    for (let col = box.c0 - w; col <= box.c1 + w; col++) {
-      if (clip && (col < clip.c0 || col > clip.c1)) continue;
-      const dx = Math.max(0, box.c0 - col, col - box.c1);
-      if (dx === 0 && dy === 0) continue;
-      const d = cellDistance(dx, dy, diagonals);
-      if (d > far + 1e-9) continue;
-      out.push({ col, row, band: d <= normalCells + 1e-9 ? "normal" : "long" });
-      if (out.length > limit) return null;
+    // n < 0: this row holds no normal-range cell, so the long band runs straight across it.
+    if (w > n) {
+      if (n < 0 && dy > 0) push(row, box.c0 - w, box.c1 + w, "long");
+      else { push(row, box.c0 - w, box.c0 - n - 1, "long"); push(row, box.c1 + n + 1, box.c1 + w, "long"); }
     }
+    if (n < 0) continue;
+    if (dy > 0) push(row, box.c0 - n, box.c1 + n, "normal");
+    else { push(row, box.c0 - n, box.c0 - 1, "normal"); push(row, box.c1 + 1, box.c1 + n, "normal"); }
+  }
+  return out;
+}
+
+/** Leave single cells ("row,col") out of the runs. */
+export function cutRuns(runs, holes) {
+  if (!holes.size) return runs;
+  const out = [];
+  for (const r of runs) {
+    let from = r.c0;
+    for (let c = r.c0; c <= r.c1; c++) {
+      if (!holes.has(`${r.row},${c}`)) continue;
+      if (c > from) out.push({ ...r, c0: from, c1: c - 1 });
+      from = c + 1;
+    }
+    if (from <= r.c1) out.push({ ...r, c0: from });
   }
   return out;
 }

@@ -24,13 +24,17 @@
         "Name": "Show range on the floor",
         "Hint": "While choosing, draw normal (cyan) and long (amber) range around the caster. Only on this screen."
       },
+      "ShowSides": {
+        "Name": "Paint enemies and allies",
+        "Hint": "While choosing targets, paint the cell of every token you can see: enemies red, allies green, neutral yellow, and name the side when you point at one. It is judged from the caster. Tokens you cannot see are never painted. Only you see it."
+      },
       "ShowDistance": {
         "Name": "Show distance at the cursor",
         "Hint": "Show the distance to the cursor or the hovered token next to the cursor."
       },
       "ShowAimLine": {
         "Name": "Show aim line",
-        "Hint": "While choosing targets, draw a straight aim line from the caster to the cursor, and faint lines to targets already chosen. The line glows in the range colour (cyan, amber, red). Only you see it."
+        "Hint": "While choosing targets, draw a straight, arrow-shaped aim line from the caster to the cursor, and faint lines to targets already chosen. The line takes the range colour (cyan, amber, red). Only you see it."
       },
       "TargetMarker": {
         "Name": "Target marker",
@@ -45,8 +49,8 @@
       },
       "FloorStyle": {
         "Name": "Range floor style",
-        "Hint": "On a square grid: a rounded box on every cell in range (Boxes), or one outline around the whole range (Outline). Very large ranges and hex or gridless scenes always use the outline.",
-        "Tiles": "Boxes",
+        "Hint": "On a grid: a filled cell for every square or hex in range (Cells), or a light wash with one outline around the whole range (Outline). Gridless scenes show a round area.",
+        "Tiles": "Cells",
         "Outline": "Outline"
       }
     },
@@ -68,7 +72,18 @@
     "Reticle": {
       "Invalid": "Not a valid target",
       "Long": "Long range (disadvantage)",
-      "OutOfRange": "Out of range"
+      "OutOfRange": "Out of range",
+      "Blocked": "Blocked",
+      "Cover": {
+        "half": "Half cover +{bonus}",
+        "threeQuarters": "Three-quarters cover +{bonus}",
+        "total": "Total cover"
+      },
+      "Side": {
+        "enemy": "Enemy",
+        "ally": "Ally",
+        "neutral": "Neutral"
+      }
     },
     "Notify": {
       "Invalid": "This ability can't target that token.",

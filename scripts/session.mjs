@@ -2,12 +2,16 @@
 // midi keeps the logic (which targets are valid, the max count, range/cover checks, what
 // happens on Roll); this session hides midi's window and drives it through its own
 // Roll / Cancel buttons, while drawing the card, the range floor and the cursor reticle.
-import { DIAGONALS, cellsBeyond, cellDistance, rangeBand, rangeOutline, rangeTiles, rangeToCells } from "./floor.mjs";
+import { DIAGONALS, cellsBeyond, cellDistance, cutRuns, rangeBand, rangeOutline, rangeRuns, rangeToCells } from "./floor.mjs";
+import { paintArea, paintEdge, paintHexes, paintRuns } from "./floor-paint.mjs";
+import { coverOf, coverOn } from "./cover.mjs";
 import { Reticle, COLORS } from "./reticle.mjs";
+import { SideMarks, sideOf, sidedTokens } from "./sides.mjs";
 import { TargetCard, formatRange } from "./card.mjs";
-import { casterToken, foreignAimActive, isTypingElement, releaseTypingFocus, setting, t } from "./util.mjs";
+import { hexLoops, hexRange, hexesAway } from "./hex.mjs";
+import { groundElevation, underTokens } from "./under.mjs";
+import { casterToken, foreignAimActive, isTypingElement, releaseButtonFocus, releaseTypingFocus, setting, t } from "./util.mjs";
 
-const FLOOR_LAYER = "late-targeting-floor";
 
 /** Normal/long range of the activity for this caster, with midi's range bonuses when available. */
 export function activityRange(activity, caster) {
@@ -20,8 +24,22 @@ export function activityRange(activity, caster) {
     const res = caster && globalThis.MidiQOL?.checkActivityRange?.(activity, caster, new Set([caster]), false);
     if (res && Number.isFinite(res.range)) { normal = res.range; long = Number.isFinite(res.longRange) ? res.longRange : long; }
   } catch { /* fall back to the activity's own numbers */ }
+  const weapon = foldedNormalRange(activity, normal);
+  if (weapon) { long = normal; normal = weapon; }
   if (long < normal) long = 0;
-  return { normal, long, units, touch: r.units === "touch" };
+  return { normal, long, units, touch: r.units === "touch", folded: !!weapon };
+}
+
+/**
+ * The system overwrites an activity's normal range with the weapon's long range (30/60 becomes 60/60), and
+ * midi for v13 reports it that way. Returns the weapon's own normal range when that happened, else 0.
+ * Only an exact match counts: a range bonus or Sharpshooter also changes the number, and that is midi's call.
+ */
+export function foldedNormalRange(activity, normal) {
+  const own = activity?.item?.system?.range, value = Number(own?.value) || 0, long = Number(own?.long) || 0;
+  if (activity?.range?.override || !(value > 0 && long > value) || normal !== long) return 0;
+  const flags = activity.actor?.flags, sharp = flags?.["midi-qol"]?.sharpShooter ?? flags?.dnd5e?.sharpShooter;
+  return !sharp || sharp === "0" || sharp === "false" ? value : 0;
 }
 
 export class LateTargetingSession {
@@ -35,6 +53,7 @@ export class LateTargetingSession {
     this.hooks = [];
     this.hovered = null;
     this.hoverInfo = null;
+    this.leftover = new Set(this.targets.map(tk => tk.id));   // still targeted from an earlier use, not picked for this one
     this.ended = false;
     // What other modules get with every lateTargeting.* hook (see README "Hooks for other modules").
     this.info = Object.freeze({
@@ -73,12 +92,11 @@ export class LateTargetingSession {
       onCancel: () => this.cancel(),
       onRemove: id => { const tk = canvas.tokens?.get(id); if (tk) this.toggle(tk, false); },
     });
+    // More left over than this use can take (everyone in the last fireball, say): none of it was meant for this one.
+    if (this.targets.length > this.max) for (const tk of this.targets) tk.setTarget(false, { releaseOthers: false });
     this.card.update(this.targets);
-    if (canvas?.ready) {
-      this.reticle = new Reticle();
-      this.reticle.set({ chosen: this.targets, origin: setting("showAimLine") ? this.caster : null });
-      this.drawFloor();
-    }
+    releaseButtonFocus();                              // Enter is the card's now, not the sheet button's that was just clicked
+    this.drawCanvas();
     this.#on(document, "pointerdown", ev => this.onPointerDown(ev), true);
     this.#on(document, "pointerup", ev => this.onPointerUp(ev), true);
     this.#on(document, "pointermove", ev => this.onPointerMove(ev), { passive: true });
@@ -87,16 +105,104 @@ export class LateTargetingSession {
     this.#hook("hoverToken", (tk, hovered) => this.onHover(tk, hovered));
     this.#hook("canvasPan", () => this.reticle?.request());
     this.#hook("updateToken", (doc, changed) => {
-      if (!("x" in changed || "y" in changed || "width" in changed || "height" in changed)) return;
-      if (doc.id === this.caster?.id) { this.hoverCache?.clear(); this.cellKey = null; this.range = this.hasTemplate ? null : activityRange(this.activity, this.caster); this.drawFloor(); }
-      else this.hoverCache?.delete(doc.id);
-      if (doc.id === this.caster?.id || doc.id === this.hovered?.id) { this.hoverInfo = null; this.refreshHover(); }
-      this.reticle?.request();
+      if (!this.reticle || !["x", "y", "width", "height", "elevation"].some(k => k in changed)) return;
+      this.onMoved(doc);
+      // Mid-animation the token still reports places along the way: measure again once it has arrived.
+      Promise.resolve(doc.object?.movementAnimationPromise).then(() => { if (!this.ended && this.reticle) this.onMoved(doc); }, () => {});
     });
+    this.#hook("deleteToken", doc => this.onDeleted(doc));
+    for (const h of ["refreshToken", "sightRefresh", "deleteToken"]) this.#hook(h, () => this.queueSides());
+    // Cover also changes when a door opens, a creature steps in between or a cover status is set.
+    const forget = () => { if (!coverOn()) return; this.hoverCache?.clear(); if (this.hovered) { this.hoverInfo = null; this.refreshHover(); } };
+    for (const h of ["createWall", "updateWall", "deleteWall", "createToken", "createActiveEffect", "updateActiveEffect", "deleteActiveEffect"]) this.#hook(h, forget);
     // Listeners may fill `style` (reticle / line look, see style.mjs) from their own item flags.
     const startData = { max: this.max, range: this.range ?? null, targets: this.targets, style: { reticle: {}, line: {} } };
     this.#emit("lateTargeting.start", startData);
-    this.reticle?.setStyle(startData.style);
+    this.style = startData.style;
+    this.reticle?.setStyle(this.style);
+  }
+
+  /** Reticle and range floor on the scene being viewed. */
+  drawCanvas() {
+    if (!canvas?.ready) return;
+    this.reticle = new Reticle();
+    this.reticle.set({ chosen: this.targets, origin: setting("showAimLine") ? this.caster : null });
+    if (this.style) this.reticle.setStyle(this.style);
+    if (setting("showSides")) this.sides = new SideMarks();
+    this.drawSides();
+    this.drawFloor();
+  }
+
+  /** The caster's own disposition decides who is friend and who is foe. */
+  get disposition() { return this.caster?.document.disposition ?? this.actor?.prototypeToken?.disposition ?? CONST.TOKEN_DISPOSITIONS.FRIENDLY; }
+
+  /** Tokens move, appear and vanish while aiming: repaint at most once per frame, and only if one did. */
+  queueSides() {
+    if (this.sidesRaf || !this.sides) return;
+    this.sidesRaf = requestAnimationFrame(() => { this.sidesRaf = 0; if (!this.ended && this.drawSides()) this.drawFloor(); });
+  }
+
+  drawSides() {
+    if (!this.sides || !canvas?.ready) return false;
+    this.sided = sidedTokens(canvas.tokens?.placeables ?? [], this.caster, this.disposition);
+    return this.sides.draw(this.sided);
+  }
+
+  clearFloor() {
+    if (this.floor && !this.floor.destroyed) this.floor.destroy();
+    this.floor = null;
+  }
+
+  clearSides() {
+    if (this.sidesRaf) cancelAnimationFrame(this.sidesRaf);
+    this.sidesRaf = 0;
+    this.sides?.destroy();
+    this.sides = this.sided = null;
+  }
+
+  /** The scene is going away: drop what is drawn on it and every token it held. The card stays. */
+  suspend() {
+    clearTimeout(this.autoTimer); this.autoTimer = 0;
+    this.reticle?.destroy();
+    this.clearSides();
+    this.clearFloor();
+    this.reticle = this.caster = this.hovered = this.hoverInfo = this.aimLast = this.aimNext = null;
+    this.hoverCache?.clear(); this.leftover.clear(); this.cellKey = this.cellInfo = null;
+    this.swallowUp = false;
+  }
+
+  /** A scene is up again (another one, or the same one redrawn): carry on from this actor's token there. */
+  resume() {
+    if (this.ended || this.reticle) return;
+    this.caster = casterToken(this.actor);
+    this.range = this.hasTemplate || !this.caster ? null : activityRange(this.activity, this.caster);
+    this.drawCanvas();
+    this.syncTargets();
+  }
+
+  onMoved(doc) {
+    const mine = doc.id === this.caster?.id;
+    if (mine || coverOn()) this.hoverCache?.clear();
+    if (mine) { this.cellKey = null; this.range = this.hasTemplate ? null : activityRange(this.activity, this.caster); this.drawFloor(); }
+    else this.hoverCache?.delete(doc.id);
+    if (mine || coverOn() || doc.id === this.hovered?.id) { this.hoverInfo = null; this.refreshHover(); }
+    this.reticle?.request();
+  }
+
+  /** Foundry sends no hover-out for a deleted token, and distances from a deleted caster mean nothing. */
+  onDeleted(doc) {
+    this.hoverCache?.delete(doc.id);
+    if (doc.id === this.caster?.id) {
+      this.caster = this.range = this.cellInfo = this.hoverInfo = null;
+      this.hoverCache?.clear(); this.cellKey = null;
+      this.reticle?.set({ origin: null });
+      if (this.reticle) { this.drawFloor(); this.refreshHover(); }
+    }
+    if (doc.id === this.hovered?.id) {
+      this.hovered = this.hoverInfo = null;
+      this.reticle?.set({ token: null, deny: false, band: "normal", text: "", cover: null });
+    }
+    this.syncTargets();
   }
 
   /** Local hooks for other modules. A failing listener never breaks targeting. */
@@ -164,7 +270,7 @@ export class LateTargetingSession {
   refreshHover() {
     if (!this.reticle) return;
     const tk = this.hovered;
-    if (!tk || foreignAimActive()) { this.reticle.set({ token: null, deny: false }); return; }
+    if (!tk || foreignAimActive()) { this.reticle.set({ token: null, deny: false, cover: null }); return; }
     const ok = this.eligible(tk);
     // midi's range check also tests walls/cover: run it once per token per session (moves invalidate).
     this.hoverCache ??= new Map();
@@ -179,19 +285,28 @@ export class LateTargetingSession {
         if (this.range && this.caster) {
           const res = globalThis.MidiQOL?.checkActivityRange?.(this.activity, this.caster, new Set([tk]), false);
           band = res?.result ?? (d == null ? "normal" : rangeBand(d, this.range));
+          if (band === "normal" && this.range.folded && d != null) band = rangeBand(d, this.range);
         }
       } catch { /* presentation only */ }
-      this.hoverInfo = { d, band };
+      // "Fail" for a creature well inside the range means something solid is in the way.
+      const reach = Math.max(this.range?.normal ?? 0, this.range?.long ?? 0), blocked = band === "fail" && d != null && d <= reach;
+      this.hoverInfo = { d, band, blocked, cover: this.caster && tk !== this.caster ? coverOf(this.activity, this.caster, tk) : null };
       this.hoverCache.set(tk.id, this.hoverInfo);
     }
-    const { d, band } = this.hoverInfo;
+    const { d, band, blocked, cover } = this.hoverInfo;
     const parts = [];
+    const side = setting("showSides") && tk !== this.caster ? sideOf(this.disposition, tk.document.disposition) : null;
+    if (side && side !== "unknown") parts.push(t(`Reticle.Side.${side}`));
     if (this.canShowName(tk)) parts.push(tk.name);
     if (setting("showDistance") && d != null) parts.push(this.distText(d));
     if (!ok) parts.push(t("Reticle.Invalid"));
-    else if (band === "dis") parts.push(t("Reticle.Long"));
-    else if (band === "fail") parts.push(t("Reticle.OutOfRange"));
-    this.reticle.set({ token: tk, deny: !ok, band, text: parts.join(" · ") });
+    else {
+      if (band === "dis") parts.push(t("Reticle.Long"));
+      else if (band === "fail" && !blocked) parts.push(t("Reticle.OutOfRange"));
+      if (cover) parts.push(t(`Reticle.Cover.${cover.level}`, { bonus: cover.bonus }));
+      else if (blocked) parts.push(t("Reticle.Blocked"));
+    }
+    this.reticle.set({ token: tk, deny: !ok, band, text: parts.join(" · "), cover: ok ? cover : null });
     this.#aim(tk.center, tk, band);
   }
 
@@ -216,7 +331,12 @@ export class LateTargetingSession {
     releaseTypingFocus();                              // the swallowed click no longer moves focus itself
     this.swallowUp = true;
     if (!this.eligible(tk)) { ui.notifications?.warn(t("Notify.Invalid")); return; }
-    this.toggle(tk, !game.user.targets.has(tk));
+    // The second half of a double-click, while the pick is about to confirm itself, is not "take it back".
+    if (this.autoTimer && game.user.targets.has(tk)) return;
+    // One target: clicking the enemy you hit last time means "this one again", not "take it back". The same
+    // when something else (an area placed meanwhile) has targeted several: the click says which one.
+    const again = this.max === 1 && (this.leftover.has(tk.id) || this.targets.length > 1);
+    this.toggle(tk, again || !game.user.targets.has(tk));
   }
 
   onPointerUp(ev) {
@@ -226,9 +346,11 @@ export class LateTargetingSession {
   }
 
   onKey(ev) {
-    if (isTypingElement(document.activeElement)) return;
-    if (ev.key === "Enter") { ev.preventDefault(); ev.stopImmediatePropagation(); this.confirm(); }
-    else if (ev.key === "Escape") { ev.preventDefault(); ev.stopImmediatePropagation(); this.cancel(); }
+    if (isTypingElement(document.activeElement) || (ev.key !== "Enter" && ev.key !== "Escape")) return;
+    if (foreignAimActive()) return;                    // Esc / Enter belong to the area being placed
+    ev.preventDefault(); ev.stopImmediatePropagation();
+    if (ev.repeat) return;                             // a key still held from before the card came up
+    if (ev.key === "Enter") this.confirm(); else this.cancel();
   }
 
   // ---------- targets ----------
@@ -236,15 +358,20 @@ export class LateTargetingSession {
   toggle(tk, on) {
     const max = this.max;
     if (on) {
+      this.leftover.clear();
       if (max === 1) tk.setTarget(true, { releaseOthers: true });
       else if (this.targets.length >= max) { ui.notifications?.warn(t("Notify.Max", { max })); return; }
       else tk.setTarget(true, { releaseOthers: false });
       // Range is midi's call (its own range-check setting): the card never holds a click back.
       if (max === 1 && setting("autoConfirmSingle")) {
         clearTimeout(this.autoTimer);
-        this.autoTimer = setTimeout(() => this.confirm(), 180);   // let the lock-on flash first
+        this.autoTimer = setTimeout(() => { this.autoTimer = 0; if (this.targets.length) this.confirm(); }, 180);   // let the lock-on flash first
       }
-    } else tk.setTarget(false, { releaseOthers: false });
+    } else {
+      this.leftover.delete(tk.id);
+      clearTimeout(this.autoTimer); this.autoTimer = 0;   // taken back before it confirmed itself
+      tk.setTarget(false, { releaseOthers: false });
+    }
   }
 
   syncTargets() {
@@ -257,59 +384,36 @@ export class LateTargetingSession {
   // ---------- floor ----------
 
   drawFloor() {
-    const gl = canvas.interface?.grid;
-    if (!gl?.addHighlightLayer) return;
-    const hl = gl.getHighlightLayer?.(FLOOR_LAYER) ?? gl.addHighlightLayer(FLOOR_LAYER);
-    hl.clear();
-    this.floorDrawn = true;
-    if (!setting("showFloor") || !this.range || !this.caster) return;
+    if (!canvas?.ready) return;
+    if (!this.floor || this.floor.destroyed) this.floor = underTokens("late-targeting-floor", 2);
+    const hl = this.floor;
+    if (!hl) return;
+    hl.elevation = groundElevation((canvas.tokens?.placeables ?? []).filter(t => t.visible));
+    if (!setting("showFloor") || !this.range || !this.caster) { this.floorKey = null; hl.clear(); return; }
     const grid = canvas.grid, { normal, long } = this.range;
-    if (setting("floorStyle") !== "outline" && grid.isSquare && this.drawTiles(hl, normal, long)) return;
+    if (!grid.isHexagonal) hl.clear();
+    const outline = setting("floorStyle") === "outline";
+    if (grid.isHexagonal) return this.drawHexFloor(hl, normal, long, outline);
+    if (!outline && grid.isSquare) return paintRuns(hl, this.floorRuns(normal, long), grid.size);
     const bands = [];
-    if (long > normal) bands.push({ range: long, color: COLORS.dis, fill: 0.08, line: 0.8 });
-    bands.push({ range: normal, color: COLORS.normal, fill: 0.13, line: 0.9 });
-    const lw = Math.max(2, grid.size / 30);
-    for (const b of bands) {
-      const poly = this.floorPolygon(b.range);
-      if (!poly) continue;
-      hl.lineStyle(lw * 3, b.color, b.line * 0.25).beginFill(b.color, b.fill);
-      if (poly.circle) hl.drawCircle(poly.circle.x, poly.circle.y, poly.circle.r); else hl.drawPolygon(poly.points);
-      hl.endFill();
-      hl.lineStyle(lw, b.color, b.line);
-      if (poly.circle) hl.drawCircle(poly.circle.x, poly.circle.y, poly.circle.r); else hl.drawPolygon(poly.points);
-    }
+    if (long > normal) bands.push(["long", this.floorPolygon(long)]);
+    if (normal > 0) bands.push(["normal", this.floorPolygon(normal)]);
+    for (const [band, shape] of bands) if (shape) paintArea(hl, shape, band);
+    if (outline) for (const [band, shape] of bands) if (shape) paintEdge(hl, shape, band, grid.size);
   }
 
-  /** Square grids: one rounded tile per cell in range (normal cyan, long amber). False → use the outline. */
-  drawTiles(hl, normal, long) {
-    const grid = canvas.grid, diag = grid.diagonals ?? DIAGONALS.EQUIDISTANT;
-    const n = rangeToCells(normal, grid.distance), l = long > normal ? rangeToCells(long, grid.distance) : 0;
-    const r = canvas.dimensions?.sceneRect;
-    let clip = null;
-    if (r) {
-      const a = grid.getOffset({ x: r.x + 1, y: r.y + 1 }), b = grid.getOffset({ x: r.x + r.width - 1, y: r.y + r.height - 1 });
-      clip = { c0: a.j, r0: a.i, c1: b.j, r1: b.i };
+  /** Square grids: the cells in range, inside the scene, as pixel rows. */
+  floorRuns(normal, long) {
+    const grid = canvas.grid, s = grid.size, clip = this.sceneCells();
+    const far = long > normal ? rangeToCells(long, grid.distance) : 0;
+    // Cells painted by side are left out, so the range colour never mixes into them.
+    const holes = new Set();
+    for (const { token: { document: d } } of this.sided ?? []) {
+      const { i, j } = grid.getOffset({ x: d.x + 1, y: d.y + 1 });
+      for (let r = 0; r < Math.round(d.height); r++) for (let c = 0; c < Math.round(d.width); c++) holes.add(`${i + r},${j + c}`);
     }
-    const tiles = rangeTiles(this.tokenBox(), n, l, diag, clip);
-    if (!tiles) return false;
-    const s = grid.size, inset = s * 0.07, size = s - inset * 2, round = s * 0.12, lw = Math.max(1.5, s / 45);
-    const look = { normal: [COLORS.normal, 0.09, 0.4], long: [COLORS.dis, 0.04, 0.22] };
-    for (const band of ["long", "normal"]) {
-      const [color, fill, line] = look[band];
-      hl.lineStyle(lw, color, line).beginFill(color, fill);
-      for (const t of tiles) {
-        if (t.band !== band) continue;
-        const p = grid.getTopLeftPoint({ i: t.row, j: t.col });
-        hl.drawRoundedRect(p.x + inset, p.y + inset, size, size, round);
-      }
-      hl.endFill();
-    }
-    // A crisp edge around each band, so where the range ends reads at a glance.
-    for (const [range, color] of [[long > normal ? long : 0, COLORS.dis], [normal, COLORS.normal]]) {
-      const poly = range > 0 ? this.floorPolygon(range) : null;
-      if (poly?.points) hl.lineStyle(Math.max(2, s / 30), color, 0.85).drawPolygon(poly.points);
-    }
-    return true;
+    return cutRuns(rangeRuns(this.tokenBox(), rangeToCells(normal, grid.distance), far, grid.diagonals ?? DIAGONALS.EQUIDISTANT, clip), holes)
+      .map(({ row, c0, c1, band }) => ({ ...grid.getTopLeftPoint({ i: row, j: c0 }), w: (c1 - c0 + 1) * s, band }));
   }
 
   tokenBox() {
@@ -317,6 +421,41 @@ export class LateTargetingSession {
     const { i, j } = grid.getOffset({ x: doc.x + 1, y: doc.y + 1 });
     const w = Math.max(1, Math.round(doc.width)), h = Math.max(1, Math.round(doc.height));
     return { c0: j, r0: i, c1: j + w - 1, r1: i + h - 1 };
+  }
+
+  /** The scene's own cells, as inclusive rows and columns. */
+  sceneCells() {
+    const grid = canvas.grid, r = canvas.dimensions?.sceneRect;
+    if (!r) return null;
+    const a = grid.getOffset({ x: r.x + 1, y: r.y + 1 }), b = grid.getOffset({ x: r.x + r.width - 1, y: r.y + r.height - 1 });
+    return { c0: a.j, r0: a.i, c1: b.j, r1: b.i };
+  }
+
+  /** The hexes a token stands on. */
+  hexesUnder(token) {
+    const cells = token.document.getOccupiedGridSpaceOffsets?.() ?? [];
+    return cells.length ? cells : [canvas.grid.getOffset(token.center)];
+  }
+
+  /** Hexes are counted, not measured: the range is every hex few enough steps away, never a circle. */
+  drawHexFloor(g, normal, long, outline) {
+    const grid = canvas.grid, own = this.hexesUnder(this.caster), id = o => `${o.i},${o.j}`;
+    // A side colour replaces the range colour only where it covers whole hexes: not under a token placed off the grid.
+    const onGrid = ({ document: d }) => { const p = d.getSnappedPosition?.() ?? d; return Math.abs(p.x - d.x) < 2 && Math.abs(p.y - d.y) < 2; };
+    const holes = new Set(outline ? [] : (this.sided ?? []).filter(m => onGrid(m.token)).flatMap(m => this.hexesUnder(m.token).map(id)));
+    const key = JSON.stringify([normal, long, outline, own.map(id), [...holes]]);
+    if (key === this.floorKey && g === this.floorOf) return;      // a token gliding across a hex changes nothing
+    this.floorKey = key; this.floorOf = g;
+    g.clear();
+    const far = long > normal ? rangeToCells(long, grid.distance) : 0;
+    const cells = hexRange(own, rangeToCells(normal, grid.distance), far, o => grid.offsetToCube(o), this.sceneCells());
+    for (const c of cells) c.points = grid.getVertices(c);
+    paintHexes(g, cells.filter(c => c.band !== "own" && !holes.has(id(c))), grid, outline);
+    if (!outline) return;
+    for (const band of ["long", "normal"]) {
+      if (!cells.some(c => c.band === band)) continue;
+      for (const points of hexLoops(cells.filter(c => band === "long" || c.band !== "long").map(c => c.points))) paintEdge(g, { points }, band, grid.size);
+    }
   }
 
   floorPolygon(range) {
@@ -331,7 +470,7 @@ export class LateTargetingSession {
       }
       return points.length >= 6 ? { points } : null;
     }
-    // Gridless / hex: a circle from the token edge.
+    // Gridless: a circle from the token edge.
     const c = this.caster.center, half = Math.max(this.caster.w, this.caster.h) / 2;
     return { circle: { x: c.x, y: c.y, r: half + (range / grid.distance) * grid.size } };
   }
@@ -339,6 +478,7 @@ export class LateTargetingSession {
   distanceToPoint(p, cell) {
     if (!this.caster) return null;
     const grid = canvas.grid;
+    if (cell && grid.isHexagonal) return hexesAway(this.hexesUnder(this.caster).map(o => grid.offsetToCube(o)), grid.offsetToCube(cell)) * grid.distance;
     if (cell && grid.isSquare) {
       const { dx, dy } = cellsBeyond(cell.j, cell.i, this.tokenBox());
       return cellDistance(dx, dy, grid.diagonals ?? DIAGONALS.EQUIDISTANT) * grid.distance;
@@ -366,7 +506,9 @@ export class LateTargetingSession {
   /** Press midi's own button so its validation (max targets) and callback run unchanged. */
   confirm() {
     if (this.ended) return;
-    clearTimeout(this.autoTimer);
+    clearTimeout(this.autoTimer); this.autoTimer = 0;
+    // Something else may have added targets meanwhile. midi checks its own limit; the one-attack-one-target cap is ours.
+    if (this.targets.length > this.max) { ui.notifications?.warn(t("Notify.Max", { max: this.max })); return; }
     const btn = this.app.element?.querySelector?.('[data-action="roll"]');
     if (btn) btn.click();
     else { this.app.doCallback?.(true); this.app.close?.(); }
@@ -380,6 +522,15 @@ export class LateTargetingSession {
     else this.app.close?.();
   }
 
+  /** Cancel at once, without midi's closing animation. Resolves when midi's window is gone. */
+  async dismiss() {
+    if (this.ended) return;
+    clearTimeout(this.autoTimer);
+    try { await this.app.close?.({ animate: false }); }   // midi's close() also answers "cancelled"
+    catch (err) { console.warn("late-targeting | could not close the earlier targeting window", err); }
+    this.end();
+  }
+
   end(confirmed = false) {
     if (this.ended) return;
     this.ended = true;
@@ -388,10 +539,8 @@ export class LateTargetingSession {
     for (const [target, type, fn, opts] of this.listeners) target.removeEventListener(type, fn, opts);
     for (const [name, id] of this.hooks) Hooks.off(name, id);
     this.reticle?.destroy();
-    if (this.floorDrawn) {
-      try { canvas.interface?.grid?.destroyHighlightLayer?.(FLOOR_LAYER) ?? canvas.interface?.grid?.clearHighlightLayer?.(FLOOR_LAYER); }
-      catch { /* canvas already torn down */ }
-    }
+    this.clearSides();
+    this.clearFloor();
     this.card?.close();
     this.#emit("lateTargeting.end", { confirmed, targets: this.targets });
   }
