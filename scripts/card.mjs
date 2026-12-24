@@ -1,7 +1,9 @@
 // The targeting card: a slim bar centered above the hotbar (46 px tall) so it hides little of the map.
+// Uses that can take several targets get a panel on top of it: a big count and everyone picked, with faces and names.
 // DOM only, animated with opacity/transform (compositor-only), so it costs no canvas frames.
 import { MODULE_ID, t } from "./util.mjs";
 
+const SHOWN = 12;                                      // faces in the panel; the rest is a "+n"
 const VIDEO = /\.(webm|mp4|m4v|ogv)$/i;
 
 function dockBottom() {
@@ -18,19 +20,22 @@ function tokenImage(token) {
 }
 
 export function formatRange({ normal = 0, long = 0, units = "ft", template = false, touch = false } = {}) {
-  if (template) return t("Card.Area");
+  if (template) return "";                               // the area on the map says it all
   if (touch) return t("Card.Touch", { range: normal, units });
   if (!(normal > 0)) return t("Card.NoRange");
   return long > normal ? t("Card.RangeLong", { range: normal, long, units }) : t("Card.Range", { range: normal, units });
 }
 
 export class TargetCard {
-  constructor({ title, subtitle, img, rangeText, max, onConfirm, onCancel, onRemove }) {
-    this.max = max; this.handlers = { onConfirm, onCancel, onRemove };
+  constructor({ title, subtitle, img, rangeText, max, ready = false, describe, onConfirm, onCancel, onRemove }) {
+    this.max = max; this.several = max !== 1; this.describe = describe ?? (() => ({})); this.handlers = { onConfirm, onCancel, onRemove };
     const el = this.el = document.createElement("aside");
     el.className = "lt-card"; el.setAttribute("role", "dialog"); el.setAttribute("aria-label", t("Card.Aria"));
+    el.dataset.ready = String(ready);   // targets are already picked: confirming is all that is left
     el.style.bottom = `${dockBottom()}px`;
+    el.dataset.several = String(this.several);
     el.innerHTML = `
+      ${this.several ? `<div class="lt-roster" data-empty="true"><div class="lt-total" aria-live="polite"><b></b><span></span></div><div class="lt-faces"></div></div>` : ""}
       <div class="lt-glow" aria-hidden="true"></div>
       <div class="lt-frame">
         <div class="lt-art"><img alt=""></div>
@@ -42,7 +47,7 @@ export class TargetCard {
         </div>
         <div class="lt-side">
           <span class="lt-count"></span>
-          <button type="button" data-act="confirm" title="Enter">${t("Card.Confirm")} <kbd>Enter</kbd></button>
+          <button type="button" data-act="confirm" title="Enter">${t(ready ? "Card.UseNow" : "Card.Confirm")} <kbd>Enter</kbd></button>
           <button type="button" data-act="cancel" title="${t("Card.Cancel")} (Esc)" aria-label="${t("Card.Cancel")}">✕<kbd>Esc</kbd></button>
         </div>
         <i class="lt-sheen" aria-hidden="true"></i>
@@ -63,13 +68,13 @@ export class TargetCard {
       if (chip) this.handlers.onRemove?.(chip.dataset.tokenId);
     });
     document.body.append(el);
-    this.rect = null;
-    requestAnimationFrame(() => { el.dataset.state = "in"; this.rect = el.querySelector(".lt-frame").getBoundingClientRect(); });
+    requestAnimationFrame(() => { el.dataset.state = "in"; });
   }
 
   /** Re-draw the chosen-target chips and the counter. */
   update(tokens) {
     if (!this.el?.isConnected) return;
+    if (this.several) return this.#roster(tokens);
     const chips = this.el.querySelector(".lt-chips");
     chips.replaceChildren(...tokens.map(tok => {
       const b = document.createElement("button");
@@ -85,11 +90,25 @@ export class TargetCard {
     count.classList.remove("lt-bump"); void count.offsetWidth; count.classList.add("lt-bump");
   }
 
-  /** Fade out of the way while the pointer is near (rect is cached, no layout per move). */
-  setNear(x, y) {
-    const r = this.rect; if (!r || !this.el) return;
-    const m = 70, near = x >= r.left - m && x <= r.right + m && y >= r.top - m && y <= r.bottom + m;
-    if ((this.el.dataset.near === "true") !== near) this.el.dataset.near = String(near);
+  /** Several targets: how many in large type, then who. Pressing a face takes that one out again. */
+  #roster(tokens) {
+    const box = this.el.querySelector(".lt-roster"), n = tokens.length, limited = Number.isFinite(this.max);
+    const total = box.querySelector(".lt-total");
+    total.querySelector("b").textContent = limited ? `${n} / ${this.max}` : String(n);
+    total.querySelector("span").textContent = t(limited ? "Card.TotalOf" : "Card.Total");
+    total.dataset.full = String(limited && n >= this.max);
+    box.dataset.empty = String(!n);
+    const faces = tokens.slice(0, n > SHOWN ? SHOWN - 1 : SHOWN).map(tok => {
+      const { name = "", side = "" } = this.describe(tok) ?? {};
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "lt-chip"; b.dataset.tokenId = tok.id; b.dataset.side = side; b.title = t("Card.Remove");
+      const img = document.createElement("img"); img.src = tokenImage(tok); img.alt = "";
+      const label = document.createElement("span"); label.textContent = name;
+      b.append(img, label);
+      return b;
+    });
+    if (n > SHOWN) { const more = document.createElement("div"); more.className = "lt-more"; more.textContent = `+${n - SHOWN + 1}`; faces.push(more); }
+    box.querySelector(".lt-faces").replaceChildren(...faces);
   }
 
   close() {

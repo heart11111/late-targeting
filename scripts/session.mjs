@@ -10,6 +10,7 @@ import { SideMarks, sideOf, sidedTokens } from "./sides.mjs";
 import { TargetCard, formatRange } from "./card.mjs";
 import { hexLoops, hexRange, hexesAway } from "./hex.mjs";
 import { groundElevation, underTokens } from "./under.mjs";
+import { choosesInside, leftOut } from "./review.mjs";
 import { casterToken, foreignAimActive, isTypingElement, releaseButtonFocus, releaseTypingFocus, setting, t } from "./util.mjs";
 
 
@@ -80,6 +81,7 @@ export class LateTargetingSession {
     if (typeof midiCallback === "function") {
       this.app.callback = (value) => { this.end(!!value); return midiCallback.call(this.app, value); };
     }
+    this.spare();
     this.range = this.hasTemplate ? null : activityRange(this.activity, this.caster);
     const item = this.activity?.item;
     this.card = new TargetCard({
@@ -87,7 +89,9 @@ export class LateTargetingSession {
       subtitle: this.activity?.name && this.activity.name !== item?.name ? this.activity.name : t("Card.Kicker"),
       img: item?.img ?? this.activity?.img,
       rangeText: formatRange({ ...(this.range ?? {}), template: this.hasTemplate }),
+      ready: this.hasTemplate,
       max: this.max,
+      describe: tk => ({ name: this.canShowName(tk) ? tk.name : "", side: setting("showSides") && tk !== this.caster ? sideOf(this.disposition, tk.document.disposition) : "" }),
       onConfirm: () => this.confirm(),
       onCancel: () => this.cancel(),
       onRemove: id => { const tk = canvas.tokens?.get(id); if (tk) this.toggle(tk, false); },
@@ -122,11 +126,19 @@ export class LateTargetingSession {
     this.reticle?.setStyle(this.style);
   }
 
+  /** Who an area of the caster's choice would never be meant for starts out untargeted (see review.mjs). */
+  spare() {
+    if (!choosesInside(this.activity)) return;
+    const out = leftOut(this.activity, this.targets.map(token => ({ token, self: token === this.caster || (!!this.actor && token.actor === this.actor),
+      side: sideOf(this.disposition, token.document.disposition) })));
+    for (const tk of out) tk.setTarget(false, { releaseOthers: false });
+  }
+
   /** Reticle and range floor on the scene being viewed. */
   drawCanvas() {
     if (!canvas?.ready) return;
     this.reticle = new Reticle();
-    this.reticle.set({ chosen: this.targets, origin: setting("showAimLine") ? this.caster : null });
+    this.reticle.set({ chosen: this.targets, origin: setting("showAimLine") && !this.hasTemplate ? this.caster : null });   // an area is already aimed
     if (this.style) this.reticle.setStyle(this.style);
     if (setting("showSides")) this.sides = new SideMarks();
     this.drawSides();
@@ -240,11 +252,12 @@ export class LateTargetingSession {
   }
 
   onPointerMove(ev) {
-    this.card?.setNear(ev.clientX, ev.clientY);
     if (!this.reticle || ev.target !== canvas.app?.view) return;
     if (foreignAimActive()) { this.reticle.set({ point: null, token: null, text: "" }); return; }
     const p = this.worldPoint(ev);
     if (this.hovered) { this.reticle.set({ point: p }); this.#aim(p, this.hovered, this.hoverInfo?.band); return; }
+    // An area is already placed: nothing to aim, so no crosshair follows the cursor over empty ground.
+    if (this.hasTemplate) { this.reticle.set({ point: null, token: null, text: "" }); this.#aim(p, null, "normal"); return; }
     // Empty space: snap to the cell under the cursor and only recompute when the cell changes.
     const grid = canvas.grid;
     const cell = grid?.isGridless ? null : grid.getOffset(p);
