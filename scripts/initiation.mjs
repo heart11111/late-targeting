@@ -28,8 +28,23 @@ export function choosesTargets(activity) {
   return true;
 }
 
-/** Range "self" (most potions in the 2024 rules): the user is the one it is for. Smites are the exception, see harms. */
-export function selfRange(activity) { return activity?.range?.units === "self" && !harms(activity); }
+/** Range "self" (most potions in the 2024 rules): the user is the one it is for, unless it harms or is meant for someone else. */
+export function selfRange(activity) { return activity?.range?.units === "self" && !harms(activity) && !forSomeoneElse(activity); }
+
+/**
+ * "self" is also the system's default range, so features and kits written without one carry it although they
+ * name another creature (laying on hands, stabilizing, a rider on the creature you hit). By what kind of item it is:
+ * potions, food, worn or carried equipment and plain self spells stay on the user; features, other supplies,
+ * weapon cantrips and spell parts that set their own range ask.
+ */
+export function forSomeoneElse(activity) {
+  const { type, count } = activity?.target?.affects ?? {}, item = activity?.item, sys = item?.system;
+  if (!["creature", "ally", "enemy", "willing"].includes(type)) return false;
+  if (item?.type === "feat") return !!count || activity.type === "heal";
+  if (item?.type === "consumable") return !["potion", "food"].includes(sys?.type?.value);
+  if (item?.type === "spell") return !!count && (sys?.level === 0 || !!activity.range?.override);
+  return false;
+}
 
 /** Attacks, saves and damage: range "self" there (smites) means the creature you just hit, so the player picks it. */
 export function harms(activity) {

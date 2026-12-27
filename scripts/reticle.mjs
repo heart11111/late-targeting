@@ -40,9 +40,24 @@ export class Reticle {
     this.lockAt = 0;
     this.style = normalizeStyle(null);
     this.sprite = null;
+    this.view = null;
     this.raf = 0;
     this.tick = this.tick.bind(this);
   }
+
+  /**
+   * For modules that show the canvas from another angle: `view` says where things are drawn (see README "Tilted views").
+   * attach(root) may change the root's transform; point(p, token) and frame(token) answer in that root's coordinates.
+   */
+  setView(view) {
+    if (!this.alive || !view) return;
+    this.view = view;
+    view.attach?.(this.root);
+    this.request();
+  }
+
+  #point(p, token) { return this.view?.point?.(p, token) ?? p; }
+  #frame(token) { return this.view?.frame?.(token) ?? token?.bounds; }
 
   /** Apply a per-use style (see style.mjs). An image reticle loads in the background. */
   setStyle(raw) {
@@ -85,7 +100,7 @@ export class Reticle {
   }
 
   draw() {
-    const { point, token, text, deny, chosen, origin, cover } = this.state;
+    const { token, text, deny, chosen, origin, cover } = this.state, point = this.state.point && this.#point(this.state.point);
     const band = cover?.level === "total" ? "fail" : this.state.band;
     const g = this.gfx; g.clear();
     const px = 1 / (canvas.stage.scale.x || 1);           // constant on-screen thickness
@@ -101,31 +116,33 @@ export class Reticle {
     // Aim lines from the caster: faint lines to chosen targets and a brighter one to what is aimed at now.
     const from = origin?.center && !origin.destroyed ? origin : null;
     if (from && LS.shape !== "none") {
+      const a = this.#point(from.center, from), to = tk => this.#point(tk.center, tk), r0 = Reticle.#radius(from);
       const faint = { ...LS, arrow: false, width: Math.max(1, LS.width * 0.6) };
       for (const tk of chosen) {
         if (!tk?.center || tk === from) continue;
-        if (LS.shape === "beam") this.#beam(g, from, tk.center, Reticle.#radius(tk), LS.color ?? COLORS.chosen, 0.45, faint, px);
-        else this.#link(g, from, tk.center, Reticle.#radius(tk), LS.color ?? COLORS.chosen, 0.5, faint, px);
+        if (LS.shape === "beam") this.#beam(g, a, r0, to(tk), Reticle.#radius(tk), LS.color ?? COLORS.chosen, 0.45, faint, px);
+        else this.#link(g, a, r0, to(tk), Reticle.#radius(tk), LS.color ?? COLORS.chosen, 0.5, faint, px);
       }
       if (LS.shape === "beam") {
         // The beam stays on the cursor, over a token too; the brackets show what it locks onto. Over empty
         // space its tip touches the ring around the cursor.
-        const end = point ?? (token && token !== from ? token.center : null);
-        if (end && !(token === from && !point)) this.#beam(g, from, end, !point ? Reticle.#radius(token) + 6 * px : token || RS.shape === "none" ? 0 : (RS.size + 3) * px, lineColor, 1, LS, px);
+        const end = point ?? (token && token !== from ? to(token) : null);
+        if (end && !(token === from && !point)) this.#beam(g, a, r0, end, !point ? Reticle.#radius(token) + 6 * px : token || RS.shape === "none" ? 0 : (RS.size + 3) * px, lineColor, 1, LS, px);
       }
-      else if (token && token !== from) this.#link(g, from, token.center, Reticle.#radius(token) + 6 * px, lineColor, 0.95, LS, px);
-      else if (!token && point) this.#link(g, from, point, (RS.size + 4) * px, lineColor, 0.8, { ...LS, width: LS.width * 0.92 }, px);
+      else if (token && token !== from) this.#link(g, a, r0, to(token), Reticle.#radius(token) + 6 * px, lineColor, 0.95, LS, px);
+      else if (!token && point) this.#link(g, a, r0, point, (RS.size + 4) * px, lineColor, 0.8, { ...LS, width: LS.width * 0.92 }, px);
     }
 
     // Chosen targets keep a small green corner bracket, unless the target marker already shows them.
-    if (!markersOn()) for (const tk of chosen) if (tk?.bounds) this.#brackets(g, tk.bounds, 4 * px, COLORS.chosen, 0.85, 2 * px);
+    if (!markersOn()) for (const tk of chosen) if (tk?.bounds) this.#brackets(g, this.#frame(tk), 4 * px, COLORS.chosen, 0.85, 2 * px);
 
     let at = point;
-    if (token?.bounds) {
+    const box = token ? this.#frame(token) : null;
+    if (box) {
       const pad = (14 - 10 * ease) * px;
-      this.#brackets(g, token.bounds, pad, color, 0.95, 3 * px);
-      g.lineStyle(0).beginFill(color, 0.10 * ease).drawRect(token.bounds.x, token.bounds.y, token.bounds.width, token.bounds.height).endFill();
-      at = { x: token.bounds.right, y: token.center.y, side: true };   // beside the token: clear of nameplates/HP labels above and below
+      this.#brackets(g, box, pad, color, 0.95, 3 * px);
+      g.lineStyle(0).beginFill(color, 0.10 * ease).drawRect(box.x, box.y, box.width, box.height).endFill();
+      at = { x: box.x + box.width, y: box.y + box.height / 2, side: true };   // beside the token: clear of nameplates/HP labels above and below
     } else if (point) {
       this.#cursorMark(g, point, RS, color, px, now);
     }
@@ -139,7 +156,7 @@ export class Reticle {
       }
     }
     if (deny && at) {
-      const r = 8 * px, cx = token ? token.center.x : at.x, cy = token ? token.center.y : at.y;
+      const r = 8 * px, cx = box ? box.x + box.width / 2 : at.x, cy = at.y;
       g.lineStyle(3 * px, COLORS.fail, 0.9).moveTo(cx - r, cy - r).lineTo(cx + r, cy + r).moveTo(cx + r, cy - r).lineTo(cx - r, cy + r);
     }
 
@@ -181,10 +198,9 @@ export class Reticle {
    * A quadratic arc bowed toward the top of the screen, a soft glow under it, a core that fades in
    * from the caster, round caps and (when `arrow`) a small arrowhead at the target end.
    */
-  #link(g, from, to, endGap, color, alpha, LS, px) {
+  #link(g, a, r0, to, endGap, color, alpha, LS, px) {
     const width = LS.width * px, arrow = LS.arrow;
-    const a = from.center, dx = to.x - a.x, dy = to.y - a.y, len = Math.hypot(dx, dy);
-    const r0 = Reticle.#radius(from);
+    const dx = to.x - a.x, dy = to.y - a.y, len = Math.hypot(dx, dy);
     if (len - r0 - endGap < 6 * px) return;
     // Control point: perpendicular to the chord, on the side that points up on screen.
     let nx = -dy / len, ny = dx / len;
@@ -231,8 +247,8 @@ export class Reticle {
    * arrowhead, dead straight, with a dark edge and a light spine.
    * Each layer is one polygon, so nothing overlaps itself. Nothing moves: it redraws only with the pointer.
    */
-  #beam(g, from, to, endGap, color, alpha, LS, px) {
-    const a = from.center, dx = to.x - a.x, dy = to.y - a.y, len = Math.hypot(dx, dy), r0 = Reticle.#radius(from);
+  #beam(g, a, r0, to, endGap, color, alpha, LS, px) {
+    const dx = to.x - a.x, dy = to.y - a.y, len = Math.hypot(dx, dy);
     const span = len - r0 - endGap;
     if (span < 6 * px) return;
     const ux = dx / len, uy = dy / len, at = t => [a.x + dx * t, a.y + dy * t];

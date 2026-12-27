@@ -9,7 +9,7 @@ import { Reticle, COLORS } from "./reticle.mjs";
 import { SideMarks, sideOf, sidedTokens } from "./sides.mjs";
 import { TargetCard, formatRange } from "./card.mjs";
 import { hexLoops, hexRange, hexesAway } from "./hex.mjs";
-import { groundElevation, underTokens } from "./under.mjs";
+import { colourless, colourLines, groundElevation, underTokens } from "./under.mjs";
 import { choosesInside, leftOut } from "./review.mjs";
 import { casterToken, foreignAimActive, isTypingElement, releaseButtonFocus, releaseTypingFocus, setting, t } from "./util.mjs";
 
@@ -89,7 +89,7 @@ export class LateTargetingSession {
       subtitle: this.activity?.name && this.activity.name !== item?.name ? this.activity.name : t("Card.Kicker"),
       img: item?.img ?? this.activity?.img,
       rangeText: formatRange({ ...(this.range ?? {}), template: this.hasTemplate }),
-      ready: this.hasTemplate,
+      ready: this.hasTemplate && this.targets.length > 0 && this.targets.length <= this.max,
       max: this.max,
       describe: tk => ({ name: this.canShowName(tk) ? tk.name : "", side: setting("showSides") && tk !== this.caster ? sideOf(this.disposition, tk.document.disposition) : "" }),
       onConfirm: () => this.confirm(),
@@ -97,7 +97,8 @@ export class LateTargetingSession {
       onRemove: id => { const tk = canvas.tokens?.get(id); if (tk) this.toggle(tk, false); },
     });
     // More left over than this use can take (everyone in the last fireball, say): none of it was meant for this one.
-    if (this.targets.length > this.max) for (const tk of this.targets) tk.setTarget(false, { releaseOthers: false });
+    // An area just placed is different: whoever stands in it is the choice to make, so they stay and the card asks for fewer.
+    if (!this.hasTemplate && this.targets.length > this.max) for (const tk of this.targets) tk.setTarget(false, { releaseOthers: false });
     this.card.update(this.targets);
     releaseButtonFocus();                              // Enter is the card's now, not the sheet button's that was just clicked
     this.drawCanvas();
@@ -120,10 +121,12 @@ export class LateTargetingSession {
     const forget = () => { if (!coverOn()) return; this.hoverCache?.clear(); if (this.hovered) { this.hoverInfo = null; this.refreshHover(); } };
     for (const h of ["createWall", "updateWall", "deleteWall", "createToken", "createActiveEffect", "updateActiveEffect", "deleteActiveEffect"]) this.#hook(h, forget);
     // Listeners may fill `style` (reticle / line look, see style.mjs) from their own item flags.
-    const startData = { max: this.max, range: this.range ?? null, targets: this.targets, style: { reticle: {}, line: {} } };
+    const startData = { max: this.max, range: this.range ?? null, targets: this.targets, style: { reticle: {}, line: {} }, view: null };
     this.#emit("lateTargeting.start", startData);
     this.style = startData.style;
     this.reticle?.setStyle(this.style);
+    this.view = startData.view;
+    this.reticle?.setView(this.view);
   }
 
   /** Who an area of the caster's choice would never be meant for starts out untargeted (see review.mjs). */
@@ -140,6 +143,7 @@ export class LateTargetingSession {
     this.reticle = new Reticle();
     this.reticle.set({ chosen: this.targets, origin: setting("showAimLine") && !this.hasTemplate ? this.caster : null });   // an area is already aimed
     if (this.style) this.reticle.setStyle(this.style);
+    this.reticle.setView(this.view);
     if (setting("showSides")) this.sides = new SideMarks();
     this.drawSides();
     this.drawFloor();
@@ -161,8 +165,8 @@ export class LateTargetingSession {
   }
 
   clearFloor() {
-    if (this.floor && !this.floor.destroyed) this.floor.destroy();
-    this.floor = null;
+    for (const g of [this.floor, this.floorLines]) if (g && !g.destroyed) g.destroy();
+    this.floor = this.floorLines = null;
   }
 
   clearSides() {
@@ -338,7 +342,8 @@ export class LateTargetingSession {
   onPointerDown(ev) {
     if (ev.button !== 0 || ev.target !== canvas.app?.view || foreignAimActive()) return;
     const p = this.worldPoint(ev);
-    const tk = (this.hovered?.bounds?.contains?.(p.x, p.y) ? this.hovered : null) ?? this.tokenAt(p);
+    // Foundry's own hover knows the art of a token drawn taller than its cell; the cell alone would give whoever stands behind.
+    const tk = (this.hovered && (this.hovered.hover || this.hovered.bounds?.contains?.(p.x, p.y)) ? this.hovered : null) ?? this.tokenAt(p);
     if (!tk) return;                                   // empty canvas: keep normal panning
     ev.stopImmediatePropagation(); ev.preventDefault();
     releaseTypingFocus();                              // the swallowed click no longer moves focus itself
@@ -402,6 +407,8 @@ export class LateTargetingSession {
     const hl = this.floor;
     if (!hl) return;
     hl.elevation = groundElevation((canvas.tokens?.placeables ?? []).filter(t => t.visible));
+    if (this.floorLines && !this.floorLines.destroyed) this.floorLines.clear();
+    if (setting("showFloor") && this.range && this.caster && colourless()) this.drawFloorLines();
     if (!setting("showFloor") || !this.range || !this.caster) { this.floorKey = null; hl.clear(); return; }
     const grid = canvas.grid, { normal, long } = this.range;
     if (!grid.isHexagonal) hl.clear();
@@ -413,6 +420,20 @@ export class LateTargetingSession {
     if (normal > 0) bands.push(["normal", this.floorPolygon(normal)]);
     for (const [band, shape] of bands) if (shape) paintArea(hl, shape, band);
     if (outline) for (const [band, shape] of bands) if (shape) paintEdge(hl, shape, band, grid.size);
+  }
+
+  /** Seen through darkvision the floor turns grey: the edges of both ranges are drawn once more, in colour. */
+  drawFloorLines() {
+    if (!this.floorLines || this.floorLines.destroyed) this.floorLines = colourLines("late-targeting-floor-lines");
+    const g = this.floorLines, grid = canvas.grid, { normal, long } = this.range;
+    if (!g) return;
+    if (grid.isHexagonal) {
+      const cells = hexRange(this.hexesUnder(this.caster), rangeToCells(normal, grid.distance), long > normal ? rangeToCells(long, grid.distance) : 0, o => grid.offsetToCube(o), this.sceneCells());
+      for (const c of cells) c.points = grid.getVertices(c);
+      for (const band of ["long", "normal"]) if (cells.some(c => c.band === band)) for (const points of hexLoops(cells.filter(c => band === "long" || c.band !== "long").map(c => c.points))) paintEdge(g, { points }, band, grid.size);
+      return;
+    }
+    for (const [band, r] of [["long", long > normal ? long : 0], ["normal", normal]]) { const shape = r > 0 ? this.floorPolygon(r) : null; if (shape) paintEdge(g, shape, band, grid.size); }
   }
 
   /** Square grids: the cells in range, inside the scene, as pixel rows. */

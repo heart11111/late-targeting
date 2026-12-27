@@ -7,6 +7,7 @@
 import { MODULE_ID, casterToken, rememberSettings, setting, t } from "./util.mjs";
 import { LateTargetingSession } from "./session.mjs";
 import { choosesTargets, claim, personEvent, selfTargets, shouldAsk } from "./initiation.mjs";
+import { keepTargets, restoreTargets } from "./kept.mjs";
 import { onMarkerSettingChange, registerMarkerHooks, syncMarkers } from "./marker.mjs";
 
 const sessions = new WeakMap();
@@ -118,21 +119,29 @@ Hooks.once("ready", () => {
   releaseForcedMidiSetting();
 });
 
+// A use on oneself is over, or broken off: whoever was targeted before comes back (see kept.mjs).
+// A card on screen owns the targets by then.
+for (const h of ["midi-qol.RollComplete", "midi-qol.preAbort"]) Hooks.on(h, workflow => { if (!active || active.ended) restoreTargets(workflow); });
+
 // midi calls this for every use before it picks targets, with the usage config it reads them from.
 Hooks.on("midi-qol.preTargeting", (data) => {
   const activity = data?.activity, usage = data?.config;
   if (!activity || !usage) return;
   const ev = usage.event;
   const mode = setting("forceMode");
-  const ask = shouldAsk({ activity, usage, mode, targetCount: game.user?.targets?.size ?? 0 });
-  const self = !ask && selfTargets({ activity, usage, mode });
   // Anything else the player presses drops the card still waiting, whether or not it needs a card itself
   // (areas, potions). Code that asks midi for its window by name takes turns too; other code leaves it.
   const next = personEvent(ev) || (usage.midiOptions?.workflowOptions?.targetConfirmation === "always" && choosesTargets(activity));
+  const self = selfTargets({ activity, usage, mode });
+  if (next && !self) restoreTargets();                 // before anything counts or shows the targets
+  const ask = !self && shouldAsk({ activity, usage, mode, targetCount: game.user?.targets?.size ?? 0 });
   if (personEvent(ev) && choosesTargets(activity)) claim(ev);
   if (self) {
     const me = casterToken(activity.actor) ?? data.token?.object ?? data.token;
-    if (me?.id) { usage.midiOptions ??= {}; usage.midiOptions.targetsToUse = new Set([me]); }
+    if (me?.id) {
+      usage.midiOptions ??= {}; usage.midiOptions.targetsToUse = new Set([me]);
+      keepTargets(usage.workflow, me.id);
+    }
     return dismissEarlier();
   }
   if (!ask) return next ? dismissEarlier() : undefined;

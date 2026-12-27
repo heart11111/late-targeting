@@ -1,7 +1,7 @@
 // Friend or foe at a glance: while aiming, the cell under every token the user can see is painted by how it
 // stands to the caster. All of it lies on the ground, under the token art. This screen only.
 
-import { groundElevation, underTokens } from "./under.mjs";
+import { colourless, colourLines, groundElevation, underTokens } from "./under.mjs";
 
 const INK = 0x05080d;
 export const SIDE = Object.freeze({ enemy: 0xff4848, ally: 0x3fd47c, neutral: 0xffd54a, unknown: 0xc9d2e3 });
@@ -36,31 +36,39 @@ function outlineOf(m, grid, s) {
 export class SideMarks {
   constructor() {
     this.key = "";
-    this.under = underTokens("late-targeting-sides", 1);
+    this.floors = new Map();                           // ground height -> graphics: a raised tile hides what lies lower
+    this.lines = null;
   }
 
   /** Redraw if anything changed. Returns whether it did. */
   draw(list) {
-    const key = list.map(m => `${m.token.id}:${m.side}:${m.x | 0},${m.y | 0},${m.w | 0},${m.h | 0},${m.token.document.elevation}`).join("|");
+    const grey = colourless();
+    const key = `${grey}|${list.map(m => `${m.token.id}:${m.side}:${m.x | 0},${m.y | 0},${m.w | 0},${m.h | 0},${m.token.document.elevation}`).join("|")}`;
     if (key === this.key) return false;
     this.key = key;
-    const g = this.under;
-    if (!g || g.destroyed) return true;
-    const grid = canvas.grid, s = grid.size, line = Math.max(2, s / 26);
-    g.clear();
-    g.elevation = groundElevation(list.map(m => m.token));
-    for (const m of list) {
-      const color = SIDE[m.side], draw = outlineOf(m, grid, s);
-      // The rim runs along the edge of the cell, so art that fills its cell still leaves half of it showing.
-      draw(g.lineStyle({ width: line * 2.4, color: INK, alpha: 0.6 }));
-      draw(g.lineStyle({ width: line, color, alpha: 1 }).beginFill(color, 0.68)).endFill();
+    const grid = canvas.grid, s = grid.size, line = Math.max(2, s / 26), groups = Map.groupBy(list, m => groundElevation([m.token]));
+    for (const [height, g] of this.floors) if (!groups.has(height) || g.destroyed) { if (!g.destroyed) g.destroy(); this.floors.delete(height); }
+    for (const [height, members] of groups) {
+      let g = this.floors.get(height);
+      if (!g) { g = underTokens("late-targeting-sides", 1); if (!g) return true; g.elevation = height; this.floors.set(height, g); }
+      g.clear();
+      for (const m of members) {
+        const color = SIDE[m.side], draw = outlineOf(m, grid, s);
+        // The rim runs along the edge of the cell, so art that fills its cell still leaves half of it showing.
+        draw(g.lineStyle({ width: line * 2.4, color: INK, alpha: 0.6 }));
+        draw(g.lineStyle({ width: line, color, alpha: 1 }).beginFill(color, 0.68)).endFill();
+      }
+      g.lineStyle(0);
     }
-    g.lineStyle(0);
+    if (this.lines?.destroyed) this.lines = null;
+    this.lines?.clear();
+    if (grey && (this.lines ??= colourLines("late-targeting-side-lines"))) for (const m of list) outlineOf(m, grid, s)(this.lines.lineStyle({ width: line * 0.8, color: SIDE[m.side], alpha: 0.95 }));
     return true;
   }
 
   destroy() {
-    if (this.under && !this.under.destroyed) this.under.destroy();
-    this.under = null;
+    for (const g of [...this.floors.values(), this.lines]) if (g && !g.destroyed) g.destroy();
+    this.floors.clear();
+    this.lines = null;
   }
 }

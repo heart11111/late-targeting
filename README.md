@@ -46,9 +46,9 @@ midi-qol needs DAE, libWrapper and socketlib. CPR 2 needs CAT; CPR 1 needs Times
 - **Click to target.** Click a token to target it and click again to remove it. Multi-target abilities keep adding targets up to their limit. Enter confirms, Esc cancels.
   A single-target ability, and any attack with no target count, rolls as soon as you click. A target left over from your last attack never needs clicking twice: click the same creature to attack it again, or another one to switch.
 - **One use at a time.** Using something else, whether an attack, an area or a potion, cancels the card still waiting.
-- **Range self uses no card.** A use whose range is *self* (most 2024 potions: drink it yourself) skips the card and targets the user's own token, so a target left over from an earlier attack never gets it. Touch range still asks, since you may hand a potion to someone. Smites are the exception: a range *self* use that attacks, forces a save or deals damage asks for the creature you hit, never yourself.
+- **Range self uses no card.** A use whose range is *self* (most 2024 potions: drink it yourself) skips the card and targets the user's own token, so a target left over from an earlier attack never gets it. When the use is over (or right before your next one, if it was refused or cancelled), whoever you had targeted before is targeted again. Touch range still asks, since you may hand a potion to someone. Two kinds of range *self* still ask: a use that attacks, forces a save or deals damage (smites) asks for the creature you hit, and a feature or kit that names a creature (laying on hands, stabilizing, a rider on your hit) asks who it is for, since *self* is often only the default range there.
 - **Areas stay as they are.** An ability that places a template (sphere, cone, line, ...) is left to midi: placing the template after use already picks the targets. If midi's own Target Confirmation setting asks to review an area, the card shows that review.
-- **Areas that let you choose come ready to use.** For *each creature of your choice* midi targets everyone inside the area and asks. The card leaves you and your allies out of anything harmful, and enemies out of healing, so one press of **Use now** (or Enter) is enough. Click a token to put it back in or take it out. If only allies are inside, they stay targeted.
+- **Areas that let you choose come ready to use.** For *each creature of your choice* midi targets everyone inside the area and asks. The card leaves you and your allies out of anything harmful, and enemies out of healing, so one press of **Use now** (or Enter) is enough. Click a token to put it back in or take it out. If only allies are inside, they stay targeted. If the area also has a target limit, it cannot be confirmed with more than that many targeted.
   Range is only shown, never enforced: an out-of-range click goes to midi like any other, and midi's own range setting decides.
 - **A clearer target marker.** Every token you target gets a glowing crosshair reticle on the ground under it (drawn under the token art, over the map). It closes in for a moment when you target, then holds still. It replaces Foundry's small corner arrows on your screen. This works for every way of targeting (the T key, a double right-click, macros, this module's card), not only Late Targeting. Other players' target pips are left as they are.
   Client settings: *Target marker* (lock-on / still / off for Foundry's arrows) and *Target marker colour*. With the system's reduced-motion setting on, the marker stays still.
@@ -70,10 +70,21 @@ Every hook gets `(info, data)`. `info` is the same frozen object for the whole a
 
 | Hook | `data` |
 |---|---|
-| `lateTargeting.start` | `{ max, range, targets, style }`. Fill `style.reticle` / `style.line` (see below) synchronously; they apply right away. |
+| `lateTargeting.start` | `{ max, range, targets, style, view }`. Fill `style.reticle` / `style.line` or set `view` (see below) synchronously; they apply right away. |
 | `lateTargeting.aim` | `{ point, token, band }`. Sent at most once per frame, and only when something changed. `band` is `normal` / `dis` / `fail`. |
 | `lateTargeting.targets` | `{ targets }`, the chosen tokens. |
 | `lateTargeting.end` | `{ confirmed, targets }` |
+
+### Tilted views
+A module that shows the canvas from another angle can say where the aiming marks go. Set `data.view` in a `lateTargeting.start` listener; every part is optional.
+
+| Key | What it does |
+|---|---|
+| `attach(root)` | Called once with the PIXI container of the marks. It may change the container's transform. |
+| `point(point, token)` | Where a canvas point, or the centre of `token`, is drawn. |
+| `frame(token)` | The `{ x, y, width, height }` the brackets go around. |
+
+`point` and `frame` answer in the container's own coordinates. When they return nothing, the usual place is used. Only the drawing changes: ranges, cover and the chosen targets are still measured on the scene.
 
 ### Style
 Anything you leave out keeps the default. Colours are `"#rrggbb"`; when a colour is left out, the range colour is used (cyan, amber or red).

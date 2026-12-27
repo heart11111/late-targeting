@@ -20,3 +20,16 @@ export function groundElevation(tokens, ground = canvas.level?.elevation?.bottom
   const height = Math.max(Math.min(...tokens.map(t => t.document.elevation ?? 0)), ground ?? 0);
   return Number.isFinite(height) ? height : 0;
 }
+
+/** Darkvision takes the colour out of the map and everything painted on it, for the player looking through it. */
+export function colourless() { return (canvas.visibility?.visionModeData?.source?.visionMode?.canvas?.uniforms?.saturation ?? 0) < 0; }
+
+/** For that case only: a graphics object on the interface layer, which keeps its colours. Thin lines, nothing filled. */
+export function colourLines(name) {
+  const layer = canvas.interface?.grid;
+  if (!layer) return null;
+  const g = new PIXI.Graphics();
+  g.name = name; g.eventMode = "none";
+  layer.addChild(g);
+  return g;
+}
