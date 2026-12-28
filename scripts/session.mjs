@@ -106,7 +106,13 @@ export class LateTargetingSession {
     this.#on(document, "pointerup", ev => this.onPointerUp(ev), true);
     this.#on(document, "pointermove", ev => this.onPointerMove(ev), { passive: true });
     this.#on(window, "keydown", ev => this.onKey(ev), true);
-    this.#hook("targetToken", (user) => { if (user === game.user) this.syncTargets(); });
+    this.#hook("targetToken", (user, tk, on) => {
+      if (user !== game.user) return;
+      // midi may target everyone inside once more right after asking; whoever started out left out stays out until the player acts.
+      if (on && this.spared?.has(tk)) queueMicrotask(() => { if (!this.ended && this.spared?.has(tk) && game.user.targets.has(tk)) tk.setTarget(false, { releaseOthers: false }); });
+      this.syncTargets();
+    });
+    for (const type of ["pointerdown", "keydown"]) this.#on(window, type, () => { this.spared = null; }, true);
     this.#hook("hoverToken", (tk, hovered) => this.onHover(tk, hovered));
     this.#hook("canvasPan", () => this.reticle?.request());
     this.#hook("updateToken", (doc, changed) => {
@@ -134,6 +140,7 @@ export class LateTargetingSession {
     if (!choosesInside(this.activity)) return;
     const out = leftOut(this.activity, this.targets.map(token => ({ token, self: token === this.caster || (!!this.actor && token.actor === this.actor),
       side: sideOf(this.disposition, token.document.disposition) })));
+    this.spared = new Set(out);
     for (const tk of out) tk.setTarget(false, { releaseOthers: false });
   }
 
